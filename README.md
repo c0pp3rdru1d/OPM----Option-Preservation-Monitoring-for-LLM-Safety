@@ -6,6 +6,8 @@ OPM is a safety layer for LLM agents that act on real systems. Before an agent's
 
 📄 **Paper:** [OPM: Option Preservation Monitoring (PDF)](paper/opm-paper.pdf)
 
+   **Video:** https://youtu.be/c5TTpRJOJRc?si=_6A4fd-EQlIf6Foi
+
 
 **There is never an automatic approval.** A hold that times out is always a deny.
 
