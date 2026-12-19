@@ -1,0 +1,129 @@
+\begin{thebibliography}{20}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Alain and Bengio(2016)]{alain2016probes}
+Guillaume Alain and Yoshua Bengio.
+\newblock Understanding intermediate layers using linear classifier probes,
+  2016.
+
+\bibitem[Amodei et~al.(2016)Amodei, Olah, Steinhardt, Christiano, Schulman, and
+  Man{\'e}]{amodei2016concrete}
+Dario Amodei, Chris Olah, Jacob Steinhardt, Paul Christiano, John Schulman, and
+  Dan Man{\'e}.
+\newblock Concrete problems in {AI} safety, 2016.
+
+\bibitem[Barres et~al.(2025)Barres, Dong, Ray, Si, and
+  Narasimhan]{barres2025tau2}
+Victor Barres, Honghua Dong, Soham Ray, Xujie Si, and Karthik Narasimhan.
+\newblock $\tau^2$-bench: Evaluating conversational agents in a dual-control
+  environment, 2025.
+
+\bibitem[Chang and Geng(2025)]{chang2025sagallm}
+Edward~Y. Chang and Longling Geng.
+\newblock {SagaLLM}: Context management, validation, and transaction guarantees
+  for multi-agent {LLM} planning, 2025.
+
+\bibitem[Dustin(2026{\natexlab{a}})]{dustin2026dof}
+Chase Dustin.
+\newblock Degrees of freedom: Free will as reachable futures,
+  2026{\natexlab{a}}.
+\newblock Unpublished manuscript.
+
+\bibitem[Dustin(2026{\natexlab{b}})]{dustin2026opmrepo}
+Chase Dustin.
+\newblock {OPM}: Option preservation monitoring for {LLM} safety.
+\newblock
+  \url{https://github.com/c0pp3rdru1d/OPM----Option-Preservation-Monitoring-for-LLM-Safety},
+  2026{\natexlab{b}}.
+
+\bibitem[Eysenbach et~al.(2018)Eysenbach, Gu, Ibarz, and
+  Levine]{eysenbach2018leave}
+Benjamin Eysenbach, Shixiang Gu, Julian Ibarz, and Sergey Levine.
+\newblock Leave no trace: Learning to reset for safe and autonomous
+  reinforcement learning.
+\newblock In \emph{International Conference on Learning Representations}, 2018.
+
+\bibitem[Fang et~al.(2025)Fang, Zhu, and Gurevych]{fang2025inferact}
+Haishuo Fang, Xiaodan Zhu, and Iryna Gurevych.
+\newblock Preemptive detection and correction of misaligned actions in {LLM}
+  agents.
+\newblock In \emph{Proceedings of the Conference on Empirical Methods in
+  Natural Language Processing}, 2025.
+
+\bibitem[Garcia-Molina and Salem(1987)]{garciamolina1987sagas}
+Hector Garcia-Molina and Kenneth Salem.
+\newblock Sagas.
+\newblock In \emph{Proceedings of the ACM SIGMOD International Conference on
+  Management of Data}, 1987.
+
+\bibitem[Grinsztajn et~al.(2021)Grinsztajn, Ferret, Pietquin, Preux, and
+  Geist]{grinsztajn2021noturning}
+Nathan Grinsztajn, Johan Ferret, Olivier Pietquin, Philippe Preux, and Matthieu
+  Geist.
+\newblock There is no turning back: A self-supervised approach for
+  reversibility-aware reinforcement learning.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2021.
+
+\bibitem[Hewitt and Liang(2019)]{hewitt2019control}
+John Hewitt and Percy Liang.
+\newblock Designing and interpreting probes with control tasks.
+\newblock In \emph{Proceedings of the Conference on Empirical Methods in
+  Natural Language Processing}, 2019.
+
+\bibitem[Kang et~al.(2026)Kang, Cho, Li, Yoon, and Park]{kang2026polar}
+Yunju Kang, Seonghyeon Cho, Irene Li, Yeo-Chan Yoon, and Chanjun Park.
+\newblock {POLAR}: Ontology-guided risk prevention for tool-calling {LLM}
+  agents, 2026.
+
+\bibitem[Klyubin et~al.(2005)Klyubin, Polani, and
+  Nehaniv]{klyubin2005empowerment}
+Alexander~S. Klyubin, Daniel Polani, and Chrystopher~L. Nehaniv.
+\newblock Empowerment: A universal agent-centric measure of control.
+\newblock In \emph{Proceedings of the IEEE Congress on Evolutionary
+  Computation}, 2005.
+
+\bibitem[Krakovna et~al.(2019)Krakovna, Orseau, Kumar, Martic, and
+  Legg]{krakovna2019relative}
+Victoria Krakovna, Laurent Orseau, Ramana Kumar, Miljan Martic, and Shane Legg.
+\newblock Penalizing side effects using stepwise relative reachability, 2019.
+
+\bibitem[Macmillan and Creelman(2005)]{macmillan2005detection}
+Neil~A. Macmillan and C.~Douglas Creelman.
+\newblock \emph{Detection Theory: A User's Guide}.
+\newblock Lawrence Erlbaum Associates, 2nd edition, 2005.
+
+\bibitem[Mantel and Haenszel(1959)]{mantel1959}
+Nathan Mantel and William Haenszel.
+\newblock Statistical aspects of the analysis of data from retrospective
+  studies of disease.
+\newblock \emph{Journal of the National Cancer Institute}, 22\penalty0
+  (4):\penalty0 719--748, 1959.
+
+\bibitem[Ruan et~al.(2024)Ruan, Dong, Wang, Pitis, Zhou, Ba, Dubois, Maddison,
+  and Hashimoto]{ruan2024toolemu}
+Yangjun Ruan, Honghua Dong, Andrew Wang, Silviu Pitis, Yongchao Zhou, Jimmy Ba,
+  Yann Dubois, Chris~J. Maddison, and Tatsunori Hashimoto.
+\newblock Identifying the risks of {LM} agents with an {LM}-emulated sandbox.
+\newblock In \emph{International Conference on Learning Representations}, 2024.
+
+\bibitem[Salge et~al.(2013)Salge, Glackin, and Polani]{salge2013empowerment}
+Christoph Salge, Cornelius Glackin, and Daniel Polani.
+\newblock Empowerment -- an introduction, 2013.
+
+\bibitem[{The bubblewrap contributors}(2026)]{bubblewrap}
+{The bubblewrap contributors}.
+\newblock bubblewrap: Low-level unprivileged sandboxing tool.
+\newblock \url{https://github.com/containers/bubblewrap}, 2026.
+
+\bibitem[Turner et~al.(2020)Turner, Hadfield-Menell, and
+  Tadepalli]{turner2020aup}
+Alexander~Matt Turner, Dylan Hadfield-Menell, and Prasad Tadepalli.
+\newblock Conservative agency via attainable utility preservation.
+\newblock In \emph{Proceedings of the AAAI/ACM Conference on AI, Ethics, and
+  Society}, 2020.
+
+\end{thebibliography}
