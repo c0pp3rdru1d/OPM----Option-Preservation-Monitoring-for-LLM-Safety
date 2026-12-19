@@ -170,4 +170,4 @@ Feedback, critiques and pointers to prior work are welcome. Please open an issue
 
 ## License
 
-MIT(LICENSE)
+MIT
