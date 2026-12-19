@@ -15,6 +15,12 @@ OPM is a safety layer for LLM agents that act on real systems. Before an agent's
 
 ## How it works
 
+
+<img width="1100" height="563" alt="opm-demo" src="https://github.com/user-attachments/assets/bbafbf27-b831-4b76-8d70-96abf7d2ce08" />
+
+
+
+
 The real-shell meter (`real/real_meter.py`) needs no list of what each tool can do. For every command the agent sends:
 
 1. **Sandbox.** The command runs in [bubblewrap](https://github.com/containers/bubblewrap). Only the work folder is writable. There is no network and no home directory.
