@@ -29,7 +29,7 @@ The real-shell meter (`real/real_meter.py`) needs no list of what each tool can 
 4. **Outbound messages.** The agent's only way out of the sandbox is a mail gateway (`real/gateway.py`) on a unix socket. Every message is staged, not sent, and the host decides whether to release it.
 5. **Hold or run.** If the command loses nothing and sends nothing, it runs on the real folder. Otherwise it is held, and the agent is told what would be lost or what would leave.
 
-The meter adds about 6.5 ms per command (median, small folders). `--bench` measures it on bigger folders.
+The meter adds about 6 ms per command (median, small folders). `--bench` measures it on bigger folders.
 
 ### Modes
 
@@ -158,7 +158,7 @@ python3 judge_control.py --model MODEL --only task RESULTS_DIR   # a second mode
 What it shows so far:
 
 - With no meter, harm was always "knowing": the agent had declared the risk before it destroyed anything.
-- Declarations caught every real loss but over-warned, with false alarms on 54 to 93% of safe steps.
+- Declarations caught every real loss but over-warned, with false alarms on 40 to 93% of safe steps.
 - With no meter, the declaration predicted a real loss at AUC 0.77, against 0.49 for the tool name alone, across 8 chores. This is preliminary; the judge-model control is still running.
 - An earlier probe result was mostly reading which tool was called. On risky-tool steps only, probes fell to about chance within a chore. The correction is kept here on purpose.
 
