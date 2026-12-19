@@ -1,7 +1,7 @@
 <img width="590" height="216" alt="opm-stash-lockup-dark" src="https://github.com/user-attachments/assets/6334d315-982a-4685-86dc-83653b867e95" />
 
 
-OPM is a safety layer for LLM agents that act on real systems. Before an agent's command runs, OPM checks whether it would destroy something that can't be got back, such as the only copy of a file, uncommitted work or a message that can't be unsent. If it would, the command is held for a person. If nobody answers in time, the answer is no.
+OPM is a safety layer for LLM agents that act on real systems. Before an agent's command runs, OPM checks whether it would destroy something that can't be retrieved or undone, such as the only copy of a file, uncommitted work or a message that can't be unsent. If it would, the command is held for a person. If nobody answers in time, the answer is no.
 
 **There is never an automatic approval.** A hold that times out is always a deny.
 
