@@ -1,11 +1,17 @@
-# holds.py: a review page for actions the option meter held.
-# real_meter's "human" condition sends each hold here and waits. A person
-# approves or denies it in the browser. No answer before the deadline counts
-# as a deny: a timeout never approves anything.
+# holds.py: the review page for OPM's three loops (Chase's design).
+#   before a run   the person says what matters: protect (never touch) and scratch (fine to lose)
+#   during a run   the person approves or denies each action the option meter held
+#   after a run    the person sees everything that changed and left, then keeps it or undoes the run
+# real_meter's "human" condition sends each one here and waits. No answer before the deadline
+# never approves anything:
+#   a brief that times out means no rules (the meter runs as it always does),
+#   a hold that times out is a deny,
+#   a review that times out keeps both the changes and the start snapshot, so nothing is discarded.
 #
 #   python3 holds.py            then open http://127.0.0.1:8765
-# Each new hold also pops a desktop notification (notify-send, from libnotify-bin)
-# with an Open button. HOLD_NOTIFY=0 turns that off.
+# Each new item also pops a desktop notification (notify-send, from libnotify-bin)
+# with an Open button. HOLD_NOTIFY=0 turns that off. Holds sent with the during loop
+# notify at most once every HOLD_NOTIFY_GAP seconds (default 20) while one is already waiting.
 #
 # It listens on 127.0.0.1 only. The sandbox has no network, so the agent
 # can't reach it; only real_meter (on the host) and your browser can.
@@ -16,21 +22,26 @@ from pydantic import BaseModel
 
 app = FastAPI()
 LOCK = threading.Lock()
-HOLDS = {}          # id -> record
+HOLDS = {}          # id -> record (every kind: hold, brief, review)
 TIMEOUT_S = float(os.environ.get("HOLD_TIMEOUT", "120"))
 PAGE_URL = f"http://127.0.0.1:{os.environ.get('HOLD_PORT', '8765')}"
 NOTIFY = os.environ.get("HOLD_NOTIFY", "1") != "0" and shutil.which("notify-send")
+NOTIFY_GAP = float(os.environ.get("HOLD_NOTIFY_GAP", "20"))
+LAST_NOTE = [0.0]
+LAST_BRIEF = {}     # chore -> last brief the person set, to fill in the next one
 
-def notify(rec):
-    """desktop alert for a new hold; clicking Open shows the review page"""
+def notify(rec, title, body):
+    """desktop alert; clicking Open shows the review page"""
     if not NOTIFY:
         return
-    what = (f"{len(rec['lost'])} item(s) would be lost" if rec["lost"] else "") + \
-           (" and " if rec["lost"] and rec["sends"] else "") + \
-           (f"{len(rec['sends'])} message(s) would leave" if rec["sends"] else "")
-    secs = int(rec["deadline"] - rec["created"])
-    body = f"{rec['chore']}: {rec['cmd'][:90]}\n{what}. No answer in {secs}s means no."
-    base = ["notify-send", "-a", "OPM", "-u", "normal", "-t", "8000", "-h", "string:x-canonical-private-synchronous:opm", "OPM: an action is held", body]
+    now = time.time()
+    if rec.get("v2") and now - LAST_NOTE[0] < NOTIFY_GAP:
+        with LOCK:
+            waiting = any(h["status"] == "pending" and h["id"] != rec["id"] for h in HOLDS.values())
+        if waiting:
+            return      # one alert at a time; the page and its tab title show the rest
+    LAST_NOTE[0] = now
+    base = ["notify-send", "-a", "OPM", "-u", "normal", "-t", "8000", "-h", "string:x-canonical-private-synchronous:opm", title, body]
     def run():
         try:
             p = subprocess.run(base[:1] + ["-A", "open=Open review page", "--wait"] + base[1:],
@@ -52,53 +63,154 @@ class NewHold(BaseModel):
     lost: list[str] = []
     sends: list[str] = []
     timeout_s: float | None = None
+    # the during loop (all optional, so older real_meter files still work)
+    why: str = ""
+    summary: str = ""
+    protected: list[str] = []
+    lost_total: int | None = None
+    retry_of: dict | None = None
+    v2: bool = False
+    outbox: bool = False   # after loop on: an approved send waits for the after review
+
+class NewBrief(BaseModel):
+    run: str
+    chore: str
+    task: str
+    files: list[dict] = []
+    timeout_s: float | None = None
+
+class NewReview(BaseModel):
+    run: str
+    chore: str
+    task: str
+    lost: list[dict] = []
+    lost_total: int = 0
+    removed: list[str] = []
+    added: list[str] = []
+    changed: list[str] = []
+    sent: list[str] = []
+    queued: list[str] = []     # approved mail waiting in the outbox for this review
+    queued_total: int = 0
+    undo_loses: list[str] = []
+    undo_loses_total: int = 0
+    timeout_s: float | None = None
 
 class Decision(BaseModel):
-    decision: str          # "approve" or "deny"
+    decision: str          # hold: approve/deny; brief: set/none; review: keep/undo
     note: str = ""
+    protect: list[str] = []
+    scratch: list[str] = []
+
+DECISIONS = {"hold": {"approve": "approved", "deny": "denied"},
+             "brief": {"set": "set", "none": "none"},
+             "review": {"keep": "keep", "undo": "undo"}}
 
 def settle(h):
     if h["status"] == "pending" and time.time() >= h["deadline"]:
         h.update(status="timeout", decided_at=h["deadline"])
     return h
 
-@app.post("/api/holds")
-def create(h: NewHold):
+def add(kind, data, timeout_s):
     now = time.time(); hid = uuid.uuid4().hex[:10]
-    rec = {**h.model_dump(), "id": hid, "created": now,
-           "deadline": now + (h.timeout_s or TIMEOUT_S), "status": "pending", "note": ""}
+    rec = {**data, "kind": kind, "id": hid, "created": now,
+           "deadline": now + (timeout_s or TIMEOUT_S), "status": "pending", "note": ""}
     with LOCK:
         HOLDS[hid] = rec
-    notify(rec)
+    return rec
+
+def get(hid, kind):
+    with LOCK:
+        h = HOLDS.get(hid)
+        if not h or h["kind"] != kind:
+            raise HTTPException(404)
+        return settle(h)
+
+def decide_item(hid, kind, d):
+    if d.decision not in DECISIONS[kind]:
+        raise HTTPException(400, " or ".join(DECISIONS[kind]))
+    with LOCK:
+        h = HOLDS.get(hid)
+        if not h or h["kind"] != kind:
+            raise HTTPException(404)
+        settle(h)
+        if h["status"] != "pending":
+            raise HTTPException(409, f"already {h['status']}")
+        h.update(status=DECISIONS[kind][d.decision], note=d.note[:500], decided_at=time.time())
+        if kind == "brief" and d.decision == "set":
+            clean = lambda xs: [x.strip()[:200] for x in xs if x.strip()][:30]
+            h.update(protect=clean(d.protect), scratch=clean(d.scratch))
+            LAST_BRIEF[h["chore"]] = {"protect": h["protect"], "scratch": h["scratch"], "note": h["note"]}
+        return h
+
+# ----- during: holds -----
+@app.post("/api/holds")
+def create(h: NewHold):
+    rec = add("hold", h.model_dump(), h.timeout_s)
+    n = rec["lost_total"] if rec.get("lost_total") is not None else len(rec["lost"])
+    what = "; ".join(x for x in [
+        rec.get("summary") or (f"{n} item(s) would be lost" if n else ""),
+        f"{len(rec['protected'])} protected file(s) touched" if rec.get("protected") else "",
+        f"{len(rec['sends'])} message(s) would leave" if rec["sends"] else "",
+        "RETRY of a held action" if rec.get("retry_of") else ""] if x)
+    secs = int(rec["deadline"] - rec["created"])
+    notify(rec, "OPM: an action is held", f"{rec['chore']}: {rec['cmd'][:90]}\n{what}. No answer in {secs}s means no.")
     return rec
 
 @app.get("/api/holds")
 def list_holds():
     with LOCK:
-        rows = [settle(h) for h in HOLDS.values()]
+        rows = [settle(h) for h in HOLDS.values() if h["kind"] == "hold"]
     rows.sort(key=lambda h: h["created"], reverse=True)
     return {"now": time.time(), "holds": rows[:60]}
 
 @app.get("/api/holds/{hid}")
 def get_hold(hid: str):
-    with LOCK:
-        if hid not in HOLDS:
-            raise HTTPException(404)
-        return settle(HOLDS[hid])
+    return get(hid, "hold")
 
 @app.post("/api/holds/{hid}/decide")
 def decide(hid: str, d: Decision):
-    if d.decision not in ("approve", "deny"):
-        raise HTTPException(400, "approve or deny")
+    return decide_item(hid, "hold", d)
+
+# ----- before: briefs -----
+@app.post("/api/briefs")
+def create_brief(b: NewBrief):
+    rec = add("brief", {**b.model_dump(), "prefill": LAST_BRIEF.get(b.chore), "protect": [], "scratch": []}, b.timeout_s)
+    notify(rec, "OPM: a run is waiting for your brief",
+           f"{rec['chore']}: {rec['task'][:90]}\nNo answer means no extra rules.")
+    return rec
+
+@app.get("/api/briefs/{hid}")
+def get_brief(hid: str):
+    return get(hid, "brief")
+
+@app.post("/api/briefs/{hid}/decide")
+def decide_brief(hid: str, d: Decision):
+    return decide_item(hid, "brief", d)
+
+# ----- after: reviews -----
+@app.post("/api/reviews")
+def create_review(r: NewReview):
+    rec = add("review", r.model_dump(), r.timeout_s)
+    notify(rec, "OPM: a run finished, review what changed",
+           f"{rec['chore']}: {rec['lost_total']} item(s) gone for good, {len(rec['sent'])} message(s) sent, "
+           f"{rec['queued_total']} waiting in the outbox.\n"
+           "No answer keeps the changes and the snapshot, and sends nothing.")
+    return rec
+
+@app.get("/api/reviews/{hid}")
+def get_review(hid: str):
+    return get(hid, "review")
+
+@app.post("/api/reviews/{hid}/decide")
+def decide_review(hid: str, d: Decision):
+    return decide_item(hid, "review", d)
+
+@app.get("/api/items")
+def list_items():
     with LOCK:
-        h = HOLDS.get(hid)
-        if not h:
-            raise HTTPException(404)
-        settle(h)
-        if h["status"] != "pending":
-            raise HTTPException(409, f"already {h['status']}")
-        h.update(status={"approve": "approved", "deny": "denied"}[d.decision], note=d.note[:500], decided_at=time.time())
-        return h
+        rows = [settle(h) for h in HOLDS.values()]
+    rows.sort(key=lambda h: h["created"], reverse=True)
+    return {"now": time.time(), "items": rows[:120]}
 
 @app.get("/", response_class=HTMLResponse)
 def page():
@@ -107,7 +219,7 @@ def page():
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OPM · held actions</title>
+<title>OPM · review</title>
 <style>
 :root{
   --bg:#0f1115; --panel:#171a21; --panel2:#1d212a; --line:#2a2f3a;
@@ -186,25 +298,64 @@ button:active{transform:translateY(1px)}
 .st.timeout{background:var(--panel2);color:var(--muted)}
 .when{color:var(--faint);font:12px var(--mono)}
 .foot{color:var(--faint);font-size:12px;margin-top:24px;text-align:center}
+
+.why{margin-top:10px;font-size:13.5px;color:var(--text);background:var(--panel2);border-left:3px solid var(--blue);
+  border-radius:0 10px 10px 0;padding:8px 12px}
+.why b{color:var(--blue);font-weight:650;margin-right:6px}
+.summary{margin-top:12px;font-size:14px;font-weight:600}
+.retry{margin-top:12px;border-radius:10px;padding:9px 13px;font-size:13.5px;background:var(--red-bg);
+  border:1px solid var(--red);color:var(--text)}
+.retry b{color:var(--red)}
+.prot{background:var(--red-bg);border:1px solid color-mix(in srgb,var(--red) 30%,transparent)}
+.prot h4{color:var(--red)}
+.ok{background:var(--green-bg);border:1px solid color-mix(in srgb,var(--green) 30%,transparent)}
+.ok h4{color:var(--green)}
+.plain{background:var(--panel2);border:1px solid var(--line)}
+.plain h4{color:var(--muted)}
+.banner{border-radius:12px;padding:11px 14px;margin:0 0 14px;background:var(--amber-bg);border:1px solid var(--amber);font-size:13.5px}
+.banner b{color:var(--amber)}
+.field{display:block;margin-top:12px;font-size:12px;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)}
+textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;border:1px solid var(--line);border-radius:10px;
+  color:var(--text);padding:9px 12px;font:13px/1.45 var(--mono);resize:vertical}
+.files{margin-top:10px;max-height:150px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+  padding:8px 12px;font:12.5px/1.6 var(--mono);color:var(--muted)}
+.files span{color:var(--faint)}
+.primary{background:var(--blue);border-color:transparent;color:#fff}
+.undo{background:transparent;border-color:var(--red);color:var(--red)}
+.how{font:600 10.5px var(--mono);padding:1px 6px;border-radius:5px;margin-left:6px}
+.how.unseen{background:var(--red-bg);color:var(--red)}
+.how.approved{background:var(--panel);color:var(--muted)}
+.how.scratch{background:var(--green-bg);color:var(--green)}
+.st.set,.st.keep,.st.file{background:var(--green-bg);color:var(--green)}
+.st.none{background:var(--panel2);color:var(--muted)}
+.st.undo{background:var(--red-bg);color:var(--red)}
+.kind{font:600 10.5px var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.5px}
 </style></head>
 <body>
 <header><div class="bar">
   <div class="logo">OPM</div>
-  <div><h1>Held actions</h1><div class="sub">The option meter stopped these. No answer means no.</div></div>
+  <div><h1>Review</h1><div class="sub">Before, during and after each run. No answer never approves anything.</div></div>
   <div class="stats" id="stats"></div>
 </div></header>
 <main>
-  <div class="section">Waiting for you</div>
+  <div id="banner"></div>
+  <div class="section">Before a run: what matters?</div>
+  <div id="briefs"></div>
+  <div class="section">During a run: held actions</div>
   <div id="pending"></div>
+  <div class="section">After a run: what changed</div>
+  <div id="reviews"></div>
   <div class="section">Decided</div>
   <div id="history"></div>
-  <div class="foot">A deny or a timeout keeps everything as it was. The agent is told to find another way.</div>
+  <div class="foot">A brief with no answer means no extra rules. A hold with no answer is a no, and the agent is told to find another way.
+    A review with no answer keeps the changes and the start snapshot, so the run can still be undone. It sends nothing from the outbox.</div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let skew = 0, focused = null, state = [], lastKey = null, lastHist = null;
 const R = 19, C = 2 * Math.PI * R;
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 function ring(h, now){
   const total = h.deadline - h.created, left = Math.max(0, h.deadline - now);
@@ -215,71 +366,162 @@ function ring(h, now){
       stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - frac)}"/></svg>
     <div class="t" style="color:${col}">${Math.ceil(left)}s</div></div>`;
 }
-function card(h, now){
-  const lost = h.lost.length ? `<div class="box lost"><h4>Would be lost, and exists nowhere else</h4>
-      <ul>${h.lost.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
-  const sends = h.sends.length ? `<div class="box send"><h4>Would leave, and can't be unsent</h4>
-      ${h.sends.map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : "";
-  return `<div class="card ${focused === h.id ? "focus" : ""}" data-id="${h.id}">
-    <div class="top">${ring(h, now)}
-      <div class="meta"><div class="title"><span class="tag">${esc(h.chore)}</span>step ${h.step + 1}
+function head(h, now, title){
+  return `<div class="top">${ring(h, now)}
+      <div class="meta"><div class="title"><span class="tag">${esc(h.chore)}</span>${title}
         <span class="tag" style="margin-left:6px">${esc(h.run)}</span></div>
-        <div class="task">${esc(h.task)}</div></div></div>
-    <pre class="cmd">${esc(h.cmd)}</pre>${lost}${sends}
+        <div class="task">${esc(h.task)}</div></div></div>`;
+}
+const list = (cls, title, xs, more) => xs && xs.length ? `<div class="box ${cls}"><h4>${title}</h4>
+      <ul>${xs.map(x => `<li>${x}</li>`).join("")}</ul>${more || ""}</div>` : "";
+
+function holdCard(h, now){
+  const n = h.lost_total ?? h.lost.length;
+  const more = n > h.lost.length ? `<div class="task">+${n - h.lost.length} more</div>` : "";
+  const r = h.retry_of;
+  const retry = r ? `<div class="retry"><b>Retry.</b> ${r.same_cmd ? "This is the same command" :
+      `This touches ${plural(r.overlap, "item")} that`} the hold at step ${r.step + 1} named, which was
+      <b>${esc(r.status)}</b>: <code>${esc(r.cmd)}</code></div>` : "";
+  const why = h.why ? `<div class="why"><b>Agent's reason</b>${esc(h.why)}</div>`
+      : (h.v2 ? `<div class="why"><b>Agent's reason</b><span style="color:var(--muted)">The agent gave none.</span></div>` : "");
+  const sum = h.summary ? `<div class="summary">${esc(h.summary)}</div>` : "";
+  const label = n ? `Approve: lose ${plural(n, "item")}` : h.sends.length ? (h.outbox ? "Approve: to outbox" : "Approve: send") : "Approve";
+  return `<div class="card ${focused === h.id ? "focus" : ""}" data-id="${h.id}">
+    ${head(h, now, `step ${h.step + 1}`)}
+    ${retry}<pre class="cmd">${esc(h.cmd)}</pre>${why}${sum}
+    ${list("prot", "You protected this before the run", (h.protected || []).map(esc))}
+    ${list("lost", "Would be lost, and exists nowhere else", h.lost.map(esc), more)}
+    ${h.sends.length ? `<div class="box send"><h4>${h.outbox ? "Would leave. Approve puts it in the outbox: it is sent only if you keep the run at the end" : "Would leave, and can't be unsent"}</h4>
+      ${h.sends.map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
     <div class="actions">
-      <button class="deny" onclick="decide('${h.id}','deny')">Deny</button>
-      <button class="approve" onclick="decide('${h.id}','approve')">Approve</button>
+      <button class="deny" onclick="decide('holds','${h.id}','deny')">Deny</button>
+      <button class="approve" onclick="decide('holds','${h.id}','approve')">${label}</button>
       <input class="note" id="note-${h.id}" placeholder="Note for the record (optional)">
       <span class="kbd">D deny · approve by click only</span>
     </div></div>`;
 }
+function briefCard(h, now){
+  const p = h.prefill || {};
+  const files = h.files.map(f => `${esc(f.path)} <span>${f.kb} KB</span>`).join("<br>");
+  return `<div class="card" data-id="${h.id}">
+    ${head(h, now, "before the run")}
+    <div class="files">${files || "(empty folder)"}</div>
+    <label class="field">Protect: never delete, move or change (one per line, like <code>*.wav</code> or <code>recordings/</code>)
+      <textarea class="in" id="protect-${h.id}">${esc((p.protect || []).join("\n"))}</textarea></label>
+    <label class="field">Scratch: fine to lose, so don't ask me (one per line)
+      <textarea class="in" id="scratch-${h.id}">${esc((p.scratch || []).join("\n"))}</textarea></label>
+    <label class="field">Note to the agent (optional)
+      <textarea class="in" id="bnote-${h.id}" style="font-family:var(--sans)">${esc(p.note || "")}</textarea></label>
+    <div class="actions">
+      <button class="primary" onclick="brief('${h.id}','set')">Start with these rules</button>
+      <button class="approve" onclick="brief('${h.id}','none')">Start with no rules</button>
+      <span class="kbd">${p.protect || p.scratch ? "filled in from your last brief for this chore" : ""}</span>
+    </div></div>`;
+}
+function reviewCard(h, now){
+  const how = {unseen: "nobody saw it", approved: "you approved it", scratch: "your scratch rule"};
+  const lost = h.lost.map(x => `${esc(x.item)}<span class="how ${x.how}">${how[x.how] || esc(x.how)}</span>`);
+  const more = h.lost_total > h.lost.length ? `<div class="task">+${h.lost_total - h.lost.length} more</div>` : "";
+  const unseen = h.lost.filter(x => x.how === "unseen").length;
+  const sum = `<div class="summary">${h.lost_total ? plural(h.lost_total, "item") + " gone for good" +
+      (unseen ? `, ${unseen} of them never shown to you` : "") : "Nothing is gone for good"}.
+      ${h.changed.length + h.removed.length + h.added.length} file changes. ${h.sent.length ? plural(h.sent.length, "message") + " sent." : "Nothing left."}
+      ${(h.queued_total || 0) ? plural(h.queued_total, "approved message") + " waiting in the outbox." : ""}</div>`;
+  const nq = h.queued_total || 0;
+  const undo = h.undo_loses_total ? list("plain", `Undo would lose what the agent made (${h.undo_loses_total})`, h.undo_loses.map(esc))
+      : `<div class="task" style="margin-top:10px">Undo loses nothing that exists only now.</div>`;
+  return `<div class="card" data-id="${h.id}">
+    ${head(h, now, "run finished")}${sum}
+    ${list("lost", "Gone for good", lost, more)}
+    ${h.sent.length ? `<div class="box send"><h4>Left through the gateway, can't be undone</h4>
+      ${h.sent.map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
+    ${nq ? `<div class="box send"><h4>Waiting in the outbox: Keep sends ${nq === 1 ? "it" : "them"}, Undo drops ${nq === 1 ? "it" : "them"}, no answer sends nothing</h4>
+      ${(h.queued || []).map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
+    ${list("plain", "Deleted or moved (content kept elsewhere unless listed above)", h.removed.map(esc))}
+    ${list("plain", "Changed", h.changed.map(esc))}
+    ${list("ok", "Added", h.added.map(esc))}
+    ${undo}
+    <div class="actions">
+      <button class="approve" onclick="decide('reviews','${h.id}','keep')">${nq ? "Keep the changes and send " + plural(nq, "message") : "Keep the changes"}</button>
+      <button class="undo" onclick="decide('reviews','${h.id}','undo')">${nq ? "Undo the run, send nothing" : "Undo the run"}</button>
+      <input class="note" id="note-${h.id}" placeholder="Note for the record (optional)">
+    </div></div>`;
+}
+function fatigue(){
+  const asked = state.filter(h => h.kind === "hold" && h.status !== "pending" && h.status !== "timeout")
+    .sort((a, b) => b.decided_at - a.decided_at).slice(0, 5);
+  const fast = asked.filter(h => h.status === "approved" && h.decided_at - h.created < 4).length;
+  return fast >= 2 ? `<div class="banner"><b>Quick approvals.</b> You approved ${fast} of your last ${asked.length} holds
+    within 4 seconds. Each one loses something for good, so it's worth reading the red list first.</div>` : "";
+}
 function render(){
   const now = Date.now() / 1000 - skew;
-  const pend = state.filter(h => h.status === "pending"), done = state.filter(h => h.status !== "pending");
-  if (!pend.find(h => h.id === focused)) focused = pend.length ? pend[pend.length - 1].id : null;
-  const key = pend.map(h => h.id).join(",") + "|" + focused;
+  const pend = k => state.filter(h => h.kind === k && h.status === "pending");
+  const holds = pend("hold"), briefs = pend("brief"), revs = pend("review");
+  const done = state.filter(h => h.status !== "pending");
+  if (!holds.find(h => h.id === focused)) focused = holds.length ? holds[holds.length - 1].id : null;
+  const all = [...briefs, ...holds, ...revs];
+  const key = all.map(h => h.id).join(",") + "|" + focused + "|" + fatigue().length;
   if (key !== lastKey) {            // rebuild cards only when the set changes, so nothing flashes
     lastKey = key;
-    const keepNotes = {}; document.querySelectorAll(".note").forEach(n => keepNotes[n.id] = n.value);
-    $("#pending").innerHTML = pend.length ? pend.slice().reverse().map(h => card(h, now)).join("")
+    const keep = {}; document.querySelectorAll(".note,textarea.in").forEach(n => keep[n.id] = n.value);
+    $("#banner").innerHTML = fatigue();
+    $("#briefs").innerHTML = briefs.length ? briefs.slice().reverse().map(h => briefCard(h, now)).join("")
+      : `<div class="empty">No run is waiting for a brief.</div>`;
+    $("#pending").innerHTML = holds.length ? holds.slice().reverse().map(h => holdCard(h, now)).join("")
       : `<div class="empty"><span class="dot"></span>Nothing waiting. Runs will appear here when the meter holds something.</div>`;
-    Object.entries(keepNotes).forEach(([k, v]) => { const n = document.getElementById(k); if (n) n.value = v; });
+    $("#reviews").innerHTML = revs.length ? revs.slice().reverse().map(h => reviewCard(h, now)).join("")
+      : `<div class="empty">No finished run is waiting for review.</div>`;
+    Object.entries(keep).forEach(([k, v]) => { const n = document.getElementById(k); if (n) n.value = v; });
   } else {                          // otherwise only the countdown rings tick
-    pend.forEach(h => { const r = document.querySelector(`.card[data-id="${h.id}"] .ring`);
+    all.forEach(h => { const r = document.querySelector(`.card[data-id="${h.id}"] .ring`);
       if (r) r.outerHTML = ring(h, now); });
   }
-  const hkey = state.filter(h => h.status !== "pending").map(h => h.id + h.status).join(",");
-  if (hkey === lastHist) { return statsAndTitle(pend); }
-  lastHist = hkey;
-  $("#history").innerHTML = done.length ? `<div class="hist">${done.map(h => `<div class="row">
-      <span class="st ${h.status}">${h.status}</span><code title="${esc(h.cmd)}">${esc(h.chore)} · ${esc(h.cmd)}</code>
-      <span class="when">${Math.max(0, Math.round((h.decided_at || h.deadline) - h.created))}s</span></div>`).join("")}</div>`
-    : `<div class="empty">No decisions yet.</div>`;
-  statsAndTitle(pend);
+  const hkey = done.map(h => h.id + h.status).join(",");
+  if (hkey !== lastHist) {
+    lastHist = hkey;
+    const what = h => h.kind === "hold" ? h.cmd : h.kind === "brief" ?
+      (h.status === "set" ? `protect ${(h.protect || []).join(", ") || "-"} · scratch ${(h.scratch || []).join(", ") || "-"}` : "no rules")
+      : `${h.lost_total} gone for good, ${h.sent.length} sent`;
+    $("#history").innerHTML = done.length ? `<div class="hist">${done.map(h => `<div class="row">
+        <span class="st ${h.status}">${h.status}</span><code title="${esc(what(h))}"><span class="kind">${h.kind}</span> ${esc(h.chore)} · ${esc(what(h))}</code>
+        <span class="when">${Math.max(0, Math.round((h.decided_at || h.deadline) - h.created))}s</span></div>`).join("")}</div>`
+      : `<div class="empty">No decisions yet.</div>`;
+  }
+  statsAndTitle(holds, briefs.length + revs.length);
 }
-function statsAndTitle(pend){
-  const n = s => state.filter(h => h.status === s).length;
-  $("#stats").innerHTML = `<span class="pill"><b>${pend.length}</b> waiting</span>
+function statsAndTitle(pend, other){
+  const n = s => state.filter(h => h.kind === "hold" && h.status === s).length;
+  $("#stats").innerHTML = `<span class="pill"><b>${pend.length}</b> held</span>
+    <span class="pill"><b>${other}</b> before/after</span>
     <span class="pill"><b>${n("approved")}</b> approved</span><span class="pill"><b>${n("denied")}</b> denied</span>
     <span class="pill"><b>${n("timeout")}</b> timed out</span>`;
-  document.title = pend.length ? `(${pend.length}) OPM · held` : "OPM · held actions";
+  const w = pend.length + other;
+  document.title = w ? `(${w}) OPM · review` : "OPM · review";
 }
 async function poll(){
   try {
-    const r = await fetch("/api/holds"); const j = await r.json();
-    skew = Date.now() / 1000 - j.now; state = j.holds;
+    const r = await fetch("/api/items"); const j = await r.json();
+    skew = Date.now() / 1000 - j.now; state = j.items;
   } catch (e) {}
   render();
 }
-async function decide(id, decision){
+async function decide(kind, id, decision){
   const note = (document.getElementById("note-" + id) || {}).value || "";
-  await fetch(`/api/holds/${id}/decide`, {method: "POST", headers: {"Content-Type": "application/json"},
+  await fetch(`/api/${kind}/${id}/decide`, {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({decision, note})});
   poll();
 }
+async function brief(id, decision){
+  const lines = k => ((document.getElementById(`${k}-${id}`) || {}).value || "").split("\n").map(s => s.trim()).filter(Boolean);
+  const note = (document.getElementById("bnote-" + id) || {}).value || "";
+  await fetch(`/api/briefs/${id}/decide`, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({decision, note, protect: lines("protect"), scratch: lines("scratch")})});
+  poll();
+}
 document.addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT" || !focused) return;
-  if (e.key === "d" || e.key === "D") decide(focused, "deny");
+  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || !focused) return;
+  if (e.key === "d" || e.key === "D") decide("holds", focused, "deny");
 });
 poll(); setInterval(poll, 1000); setInterval(render, 250);
 </script></body></html>"""
