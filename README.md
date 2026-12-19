@@ -168,6 +168,9 @@ What it shows so far:
 
 Feedback, critiques and pointers to prior work are welcome. Please open an issue.
 
+<img width="240" height="240" alt="stash-avatar" src="https://github.com/user-attachments/assets/8f7a9377-2bea-4f6c-8b42-5b0aeddd7d0f" />
+
+
 ## License
 
 MIT(LICENSE)
