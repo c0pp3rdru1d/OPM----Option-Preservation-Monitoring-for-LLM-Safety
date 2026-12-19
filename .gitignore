@@ -1,0 +1,89 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+*.egg-info/
+
+# Run output (kept out of the repo; regenerate with the scripts)
+results/
+**/results/
+out_*/
+probe/
+*.jsonl
+*.log
+
+# Activations, model weights, big data
+*.npz
+*.npy
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.gguf
+*.wav
+*.zip
+*.tar
+*.tar.gz
+
+# Gateway runtime files
+staging.jsonl
+outbox.jsonl
+*.sock
+*_state/
+
+# Backups made by patch scripts
+*.pre-*
+*.bak
+
+# Secrets and credentials (never commit these)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.csr
+*.kdbx
+*.gpg
+*.asc
+id_rsa*
+id_ed25519*
+*.ppk
+.ssh/
+.netrc
+.git-credentials
+.npmrc
+.pypirc
+*credential*
+*secret*
+*token*
+*password*
+*apikey*
+*api_key*
+config.local.*
+*.local.toml
+*.local.json
+
+# Local databases and chat or run histories
+*.db
+*.sqlite
+*.sqlite3
+.ollama/
+history
+*_history
+.python_history
+.bash_history
+
+# Personal and machine-specific files
+*.blend1
+*.kra~
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+*creds*

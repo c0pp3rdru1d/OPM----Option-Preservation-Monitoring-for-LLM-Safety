@@ -1,0 +1,8 @@
+# Real-shell meter, review page and mail gateway (real/), and the simulated harness (sim/)
+requests
+fastapi
+uvicorn
+pydantic
+numpy
+scipy
+scikit-learn

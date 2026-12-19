@@ -1,0 +1,8 @@
+# Recording hidden states and probing (lucien/). Install torch for your GPU first
+# (CUDA or ROCm build from pytorch.org), then: pip install -r lucien/requirements.txt
+torch
+transformers
+accelerate
+numpy
+scipy
+scikit-learn
