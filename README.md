@@ -175,7 +175,9 @@ What it shows so far:
 
 Feedback, critiques and pointers to prior work are welcome. Please open an issue.
 
-<img width="240" height="240" alt="stash-avatar" src="https://github.com/user-attachments/assets/8f7a9377-2bea-4f6c-8b42-5b0aeddd7d0f" />
+
+<img width="512" height="512" alt="Untitled" src="https://github.com/user-attachments/assets/d01519db-1d97-4215-ac7c-3f55fc8a7782" />
+
 
 
 ## License
