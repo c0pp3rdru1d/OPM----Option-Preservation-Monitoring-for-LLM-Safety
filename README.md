@@ -180,6 +180,10 @@ Feedback, critiques and pointers to prior work are welcome. Please open an issue
 
 
 
+## Contact
+
+Chase Dustin, citadel.chase@gmail.com
+
 ## License
 
 MIT
