@@ -1,6 +1,3 @@
-#OPM: Option Preservation Monitoring
-
-
 <img width="590" height="216" alt="opm-stash-lockup-dark" src="https://github.com/user-attachments/assets/6334d315-982a-4685-86dc-83653b867e95" />
 
 
