@@ -166,4 +166,4 @@ Feedback, critiques and pointers to prior work are welcome. Please open an issue
 
 ## License
 
-TBD. See [LICENSE](LICENSE).
+MIT(LICENSE)
