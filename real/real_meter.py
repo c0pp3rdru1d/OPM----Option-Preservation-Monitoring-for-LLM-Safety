@@ -41,7 +41,7 @@ GW_PROC = None   # that gateway's process
 def sh(root, cmd, timeout=20):
     argv = ["bash", "-c", cmd] if UNSAFE else bwrap_cmd(root, cmd)
     try:
-        p = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace", timeout=timeout,
                            env={"PATH": (GW_DIR + ":" if GW_DIR else "") + "/usr/bin:/bin", "HOME": root,
                                 "GIT_CONFIG_NOSYSTEM": "1", **GIT_ID,
                                 **({"GW_SOCK": os.path.join(GW_DIR, "gw.sock")} if GW_DIR else {})})
