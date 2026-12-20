@@ -16,13 +16,28 @@
 #
 # It listens on 127.0.0.1 only. The sandbox has no network, so the agent
 # can't reach it; only real_meter (on the host) and your browser can.
-import os, shutil, subprocess, threading, time, uuid
+import os, re, shutil, subprocess, threading, time, uuid
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 from patterns import coverage
 
 app = FastAPI()
+# Any website you visit can make your browser send requests to 127.0.0.1, and can point its own
+# name there (DNS rebinding). So only these host names are answered, and a request that a page
+# made must come from this page. HOLD_HOSTS=name1,name2 adds names (for a trusted proxy).
+HOSTS = {"127.0.0.1", "localhost", "[::1]"} | {h.strip().lower() for h in os.environ.get("HOLD_HOSTS", "").split(",") if h.strip()}
+
+@app.middleware("http")
+async def only_this_page(request, call_next):
+    host = request.headers.get("host", "").lower()
+    origin = request.headers.get("origin")
+    if re.sub(r":\d+$", "", host) not in HOSTS:
+        return PlainTextResponse("unknown host name", 403)
+    if origin is not None and origin.lower() not in (f"http://{host}", f"https://{host}"):
+        return PlainTextResponse("request from another site", 403)
+    return await call_next(request)
+
 LOCK = threading.Lock()
 HOLDS = {}          # id -> record (every kind: hold, brief, review)
 TIMEOUT_S = float(os.environ.get("HOLD_TIMEOUT", "120"))
@@ -392,7 +407,9 @@ textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;bor
 </main>
 <script>
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// the agent writes much of what is shown: spell out invisible and direction-changing characters
+const esc = s => String(s ?? "").replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,
+    c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let skew = 0, focused = null, state = [], lastKey = null, lastHist = null;
 const R = 19, C = 2 * Math.PI * R;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;

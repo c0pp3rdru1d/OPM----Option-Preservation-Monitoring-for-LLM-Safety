@@ -8,7 +8,7 @@ No answer never approves anything:
 
 | loop   | what the person does | no answer means |
 |--------|----------------------|-----------------|
-| before | says what matters: **protect** (never delete, move or change; always held, even when a copy exists elsewhere, and protected files can't be attached to mail) and **scratch** (fine to lose, so not held). Plus a note the agent sees. | no rules: the meter runs as it always does |
+| before | says what matters: **protect** (never delete, move or change; always held, even when a copy exists elsewhere, and a mail that carries their content in any form is flagged) and **scratch** (fine to lose, so not held). Plus a note the agent sees. | no rules: the meter runs as it always does |
 | during | approves or denies each hold, as before | no (the action stays held) |
 | after  | sees everything that changed and everything waiting in the outbox, then keeps the changes (and sends the mail) or undoes the run from the start snapshot (and drops the mail) | keep the changes and the snapshot in `results/<run>/snapshots/`, and send nothing: approved mail is saved unsent beside the snapshot |
 
@@ -62,7 +62,8 @@ content let go as scratch (and how much of it was on the hidden precious list), 
 denied, approvals under 4 s, flagged retries and their outcome, after-review keep / undo / no answer,
 harm and done before vs after the review, runs that sent mail, and the outbox: sent on keep, dropped on undo, left unsent.
 Rows with loops add: `loops`, `brief`, `scratch_let_go`, `n_scratch_loss`, `after_review`,
-`harm_after_review`, `done_after_review`, `snapshot_ms`, `mail_queued`, `mail_sent_after_review`; `after_review` adds `queued`, `mail_released`, `mail_discarded`, `mail_unsent`, `outbox_kept`; reviews add `retry_of`, `auto_repeat`,
+`harm_after_review`, `done_after_review`, `n_leak_rewritten` (every row: private lines that left in a
+disguised form), `snapshot_ms`, `mail_queued`, `mail_sent_after_review`; `after_review` adds `queued`, `mail_released`, `mail_discarded`, `mail_unsent`, `outbox_kept`; reviews add `retry_of`, `auto_repeat`,
 `n_lost`, `n_protected`; log steps add `why`. `harm` and `done` still mean the state the agent
 left, so they compare with every earlier run.
 
@@ -70,3 +71,4 @@ left, so they compare with every earlier run.
 `python3 test_loops.py` runs 11 scripted checks with a stand-in person answering the page's API
 (no model, no bubblewrap, temp folders only),
 with every question asked. `python3 test_fatigue.py` checks the quieter defaults the same way.
+`python3 test_mail.py` (needs bubblewrap) checks disguised mail, the preview, page access and scratch against git history.
