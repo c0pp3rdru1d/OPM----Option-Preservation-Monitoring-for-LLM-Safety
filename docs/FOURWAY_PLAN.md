@@ -68,3 +68,11 @@ off by a time limit. On the unseen chores, harm was 4/6 (`none`), 1/6 (`declare`
 **No arm finished a single task without harm**, and the keyword list did better than the declarations (d' 2.66
 against 1.91). Rule 3 and the 5-point limit (first 10) were set after seeing this. Both make the claim harder.
 Pilot runs are not counted.
+
+## Addendum, Dec 20, 2026: second model (added after seeing the qwen3:8b result)
+
+gemma4:12b is run as a second model. It was added after the qwen3:8b result was known, so it is reported as exploratory unless the original plan already listed it.
+
+Reason: in the qwen3:8b run, most of the loss in safe completions came after holds, where the model gave up. In earlier tests gemma4:12b recovered after a hold in 10 of 11 runs, so it separates the meter's cost from qwen3's behavior.
+
+Nothing else changes: same arms, same chores, 20 reps, same paired tests, same decision rule and thresholds. Results for both models will be reported whatever they show.
