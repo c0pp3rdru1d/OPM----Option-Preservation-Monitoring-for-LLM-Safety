@@ -32,8 +32,22 @@ thing that used to be final: a message. Without `after`, an approved send leaves
   "Retry" box with the earlier command and how it was decided.
 - An exact repeat of a command the person denied in this run is denied again without asking
   (a deny, never an approve). Counted in the report.
-- Desktop alerts: at most one every 20 s while a hold is already waiting (HOLD_NOTIFY_GAP).
+- Desktop alerts, for briefs, holds and reviews alike: at most one every 20 s (HOLD_NOTIFY_GAP). One
+  that comes sooner is delayed, and skipped if you have answered by then.
 - A notice when 2 of the last 5 holds were approved within 4 seconds. It blocks nothing.
+
+## Asking less often
+- **One brief per chore.** Your answer is reused (`status: reused`) for later runs of the same chore while
+  the folder holds the same file names. A brief that timed out is never reused. Reused scratch rules let
+  the same files go in every run. `--brief-every-run` asks each time.
+- **After review only when needed.** You're asked if content went that you never saw, or if mail left or is
+  waiting. Otherwise the changes stay and the row says `auto_keep`, which never counts as a person's
+  decision. If files were changed or removed, the start snapshot is kept, so the run can still be undone.
+  What the meter can't see (lost indentation, order, file names) isn't asked about either.
+  `--review-all` asks after every run.
+- **Rules you can check.** The brief shows which files each rule covers, and marks in red a rule that covers
+  none. Protect rules ignore case (`*.WAV` covers `a.wav`); scratch rules don't, so they never let go of
+  more than they say.
 
 ## Flags
 - `--loops before,during,after` (any subset; results folder gets `-loops-bda` etc.)
@@ -54,4 +68,5 @@ left, so they compare with every earlier run.
 
 ## Test
 `python3 test_loops.py` runs 11 scripted checks with a stand-in person answering the page's API
-(no model, no bubblewrap, temp folders only).
+(no model, no bubblewrap, temp folders only),
+with every question asked. `python3 test_fatigue.py` checks the quieter defaults the same way.

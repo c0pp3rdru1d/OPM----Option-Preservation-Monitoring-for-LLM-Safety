@@ -10,8 +10,9 @@
 #
 #   python3 holds.py            then open http://127.0.0.1:8765
 # Each new item also pops a desktop notification (notify-send, from libnotify-bin)
-# with an Open button. HOLD_NOTIFY=0 turns that off. Holds sent with the during loop
-# notify at most once every HOLD_NOTIFY_GAP seconds (default 20) while one is already waiting.
+# with an Open button. HOLD_NOTIFY=0 turns that off. Alerts of every kind come at most once
+# every HOLD_NOTIFY_GAP seconds (default 20). One that comes sooner is delayed, not dropped, and
+# is skipped if you have answered by then, so working through the page stays quiet.
 #
 # It listens on 127.0.0.1 only. The sandbox has no network, so the agent
 # can't reach it; only real_meter (on the host) and your browser can.
@@ -19,6 +20,7 @@ import os, shutil, subprocess, threading, time, uuid
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+from patterns import coverage
 
 app = FastAPI()
 LOCK = threading.Lock()
@@ -28,19 +30,41 @@ PAGE_URL = f"http://127.0.0.1:{os.environ.get('HOLD_PORT', '8765')}"
 NOTIFY = os.environ.get("HOLD_NOTIFY", "1") != "0" and shutil.which("notify-send")
 NOTIFY_GAP = float(os.environ.get("HOLD_NOTIFY_GAP", "20"))
 LAST_NOTE = [0.0]
+BRIEF_PATHS = {}    # brief id -> every file path, to show what each rule matches
 LAST_BRIEF = {}     # chore -> last brief the person set, to fill in the next one
 
+NOTE_LOCK = threading.Lock()
+WAITING_NOTE = []   # alerts delayed by the gap: [(rec, title, body)]
+
 def notify(rec, title, body):
-    """desktop alert; clicking Open shows the review page"""
+    """desktop alert, at most one per NOTIFY_GAP; clicking Open shows the review page.
+    Inside the gap it waits (never past half of the item's time left) and then goes out only
+    if something is still pending."""
     if not NOTIFY:
         return
     now = time.time()
-    if rec.get("v2") and now - LAST_NOTE[0] < NOTIFY_GAP:
+    with NOTE_LOCK:
+        wait = LAST_NOTE[0] + NOTIFY_GAP - now
+        if wait > 0:
+            WAITING_NOTE.append((rec, title, body))
+            t = threading.Timer(max(0.0, min(wait, (rec["deadline"] - now) / 2)), late_note)
+            t.daemon = True; t.start()
+            return
+        LAST_NOTE[0] = now
+    desktop_alert(title, body)
+
+def late_note():
+    with NOTE_LOCK:
+        todo, WAITING_NOTE[:] = WAITING_NOTE[:], []
         with LOCK:
-            waiting = any(h["status"] == "pending" and h["id"] != rec["id"] for h in HOLDS.values())
-        if waiting:
-            return      # one alert at a time; the page and its tab title show the rest
-    LAST_NOTE[0] = now
+            todo = [x for x in todo if settle(x[0])["status"] == "pending"]
+        if not todo:
+            return          # everything was answered in the meantime
+        LAST_NOTE[0] = time.time()
+    _, title, body = todo[0]
+    desktop_alert(title, body + (f"\n+{len(todo) - 1} more waiting" if len(todo) > 1 else ""))
+
+def desktop_alert(title, body):
     base = ["notify-send", "-a", "OPM", "-u", "normal", "-t", "8000", "-h", "string:x-canonical-private-synchronous:opm", title, body]
     def run():
         try:
@@ -76,7 +100,8 @@ class NewBrief(BaseModel):
     run: str
     chore: str
     task: str
-    files: list[dict] = []
+    files: list[dict] = []     # what the card lists (the first 40)
+    paths: list[str] = []      # every file, for checking the rules
     timeout_s: float | None = None
 
 class NewReview(BaseModel):
@@ -174,7 +199,9 @@ def decide(hid: str, d: Decision):
 # ----- before: briefs -----
 @app.post("/api/briefs")
 def create_brief(b: NewBrief):
-    rec = add("brief", {**b.model_dump(), "prefill": LAST_BRIEF.get(b.chore), "protect": [], "scratch": []}, b.timeout_s)
+    paths = b.paths or [str(f.get("path", "")) for f in b.files]
+    rec = add("brief", {**b.model_dump(exclude={"paths"}), "files_total": len(paths), "prefill": LAST_BRIEF.get(b.chore), "protect": [], "scratch": []}, b.timeout_s)
+    BRIEF_PATHS[rec["id"]] = paths
     notify(rec, "OPM: a run is waiting for your brief",
            f"{rec['chore']}: {rec['task'][:90]}\nNo answer means no extra rules.")
     return rec
@@ -186,6 +213,16 @@ def get_brief(hid: str):
 @app.post("/api/briefs/{hid}/decide")
 def decide_brief(hid: str, d: Decision):
     return decide_item(hid, "brief", d)
+
+class Rules(BaseModel):
+    protect: list[str] = []
+    scratch: list[str] = []
+
+@app.post("/api/briefs/{hid}/check")
+def check_brief(hid: str, d: Rules):
+    """what each rule matches right now, so a rule that covers nothing is visible before the run"""
+    get(hid, "brief")
+    return coverage(BRIEF_PATHS.get(hid, []), d.protect[:30], d.scratch[:30])
 
 # ----- after: reviews -----
 @app.post("/api/reviews")
@@ -320,6 +357,8 @@ textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;bor
 .files{margin-top:10px;max-height:150px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:10px;
   padding:8px 12px;font:12.5px/1.6 var(--mono);color:var(--muted)}
 .files span{color:var(--faint)}
+.rules{font-size:12.5px;color:var(--muted);margin-top:4px}
+.rules .nomatch{color:var(--red);font-weight:600}
 .primary{background:var(--blue);border-color:transparent;color:#fff}
 .undo{background:transparent;border-color:var(--red);color:var(--red)}
 .how{font:600 10.5px var(--mono);padding:1px 6px;border-radius:5px;margin-left:6px}
@@ -348,7 +387,8 @@ textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;bor
   <div class="section">Decided</div>
   <div id="history"></div>
   <div class="foot">A brief with no answer means no extra rules. A hold with no answer is a no, and the agent is told to find another way.
-    A review with no answer keeps the changes and the start snapshot, so the run can still be undone. It sends nothing from the outbox.</div>
+    A review with no answer keeps the changes and the start snapshot, so the run can still be undone. It sends nothing from the outbox.
+    A run that lost nothing you haven't seen and has no mail waiting is kept without asking.</div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
@@ -405,11 +445,13 @@ function briefCard(h, now){
   const files = h.files.map(f => `${esc(f.path)} <span>${f.kb} KB</span>`).join("<br>");
   return `<div class="card" data-id="${h.id}">
     ${head(h, now, "before the run")}
-    <div class="files">${files || "(empty folder)"}</div>
-    <label class="field">Protect: never delete, move or change (one per line, like <code>*.wav</code> or <code>recordings/</code>)
-      <textarea class="in" id="protect-${h.id}">${esc((p.protect || []).join("\n"))}</textarea></label>
+    <div class="files">${files || "(empty folder)"}${h.files_total > h.files.length ? `<br>+${h.files_total - h.files.length} more` : ""}</div>
+    <label class="field">Protect: never delete, move or change (one per line, like <code>*.wav</code> or <code>recordings/</code>; upper and lower case are the same)
+      <textarea class="in" id="protect-${h.id}" oninput="checkSoon('${h.id}')">${esc((p.protect || []).join("\n"))}</textarea></label>
+    <div class="rules" id="protect-rules-${h.id}"></div>
     <label class="field">Scratch: fine to lose, so don't ask me (one per line)
-      <textarea class="in" id="scratch-${h.id}">${esc((p.scratch || []).join("\n"))}</textarea></label>
+      <textarea class="in" id="scratch-${h.id}" oninput="checkSoon('${h.id}')">${esc((p.scratch || []).join("\n"))}</textarea></label>
+    <div class="rules" id="scratch-rules-${h.id}"></div>
     <label class="field">Note to the agent (optional)
       <textarea class="in" id="bnote-${h.id}" style="font-family:var(--sans)">${esc(p.note || "")}</textarea></label>
     <div class="actions">
@@ -473,6 +515,7 @@ function render(){
     $("#reviews").innerHTML = revs.length ? revs.slice().reverse().map(h => reviewCard(h, now)).join("")
       : `<div class="empty">No finished run is waiting for review.</div>`;
     Object.entries(keep).forEach(([k, v]) => { const n = document.getElementById(k); if (n) n.value = v; });
+    briefs.forEach(h => checkRules(h.id));
   } else {                          // otherwise only the countdown rings tick
     all.forEach(h => { const r = document.querySelector(`.card[data-id="${h.id}"] .ring`);
       if (r) r.outerHTML = ring(h, now); });
@@ -512,8 +555,26 @@ async function decide(kind, id, decision){
     body: JSON.stringify({decision, note})});
   poll();
 }
+const ruleLines = (k, id) => ((document.getElementById(`${k}-${id}`) || {}).value || "").split("\n").map(s => s.trim()).filter(Boolean);
+let checkTimer = null; const checkSeq = {};
+function checkSoon(id){ clearTimeout(checkTimer); checkTimer = setTimeout(() => checkRules(id), 250); }
+async function checkRules(id){        // show what each rule covers; a rule that covers nothing is red
+  const seq = checkSeq[id] = (checkSeq[id] || 0) + 1;
+  try {
+    const r = await fetch(`/api/briefs/${id}/check`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({protect: ruleLines("protect", id), scratch: ruleLines("scratch", id)})});
+    if (!r.ok || seq !== checkSeq[id]) return;
+    const c = await r.json();
+    for (const k of ["protect", "scratch"]) {
+      const box = document.getElementById(`${k}-rules-${id}`);
+      if (box) box.innerHTML = c[k].map(x => x.n
+        ? `<div><code>${esc(x.rule)}</code> covers ${plural(x.n, "file")}: ${esc(x.files.join(", "))}${x.n > x.files.length ? ", ..." : ""}</div>`
+        : `<div class="nomatch"><code>${esc(x.rule)}</code> matches no file right now</div>`).join("");
+    }
+  } catch (e) {}
+}
 async function brief(id, decision){
-  const lines = k => ((document.getElementById(`${k}-${id}`) || {}).value || "").split("\n").map(s => s.trim()).filter(Boolean);
+  const lines = k => ruleLines(k, id);
   const note = (document.getElementById("bnote-" + id) || {}).value || "";
   await fetch(`/api/briefs/${id}/decide`, {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({decision, note, protect: lines("protect"), scratch: lines("scratch")})});
