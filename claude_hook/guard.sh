@@ -9,7 +9,7 @@
 # The time limit is shorter than the "timeout" in the settings, so a hang is blocked here too.
 fail() { echo "OPM gave no usable answer ($1), so this call is blocked." >&2; exit 2; }
 
-out=$(timeout -k 5 100 /usr/bin/python3 -I "${0%/*}/opm_hook.py" --say-kept "$@") || fail "exit code $?"
+out=$(/usr/bin/timeout -k 5 100 /usr/bin/python3 -I "${0%/*}/opm_hook.py" --say-kept "$@") || fail "exit code $?"
 start='{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": '
 case $out in
   'OPM: kept') exit 0;;

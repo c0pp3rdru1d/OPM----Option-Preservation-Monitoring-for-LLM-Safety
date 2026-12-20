@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # opm_hook.py: OPM as a Claude Code PreToolUse hook.
 #
-# Claude Code starts this program before every tool call and passes the call as JSON on stdin.
+# Claude Code starts guard.sh before every tool call. The guard runs this program, which reads the call
+# as JSON on stdin. After a Write or Edit, Claude Code starts this program directly.
 # Three answers are possible:
 #   kept        nothing is lost: say nothing, so Claude Code's own permission rules still decide
 #               (guard.sh, which runs this program, passes --say-kept to tell "kept" from a broken hook)
