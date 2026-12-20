@@ -216,6 +216,14 @@ def _(b):
     r = b.hook("Bash", {"command": "rm a.txt; echo x > b.txt; echo y > c.txt"})
     assert b.sh("find . -type f | sort | xargs sha1sum").stdout == before, "the project changed"
     return r
+@test("6i the example settings block when the hook crashes or hangs", "kept")
+def _(b):
+    # without onFailure, Claude Code runs the command anyway if the hook exits 1 or times out
+    groups = json.load(open(os.path.join(HERE, "settings.example.json")))["hooks"]["PreToolUse"]
+    opm = [(g, h) for g in groups for h in g["hooks"] if any(a.endswith("opm_hook.py") for a in h.get("args", []))]
+    assert any(g.get("matcher") == "*" for g, _ in opm), "no PreToolUse entry runs opm_hook.py for every tool"
+    assert all(h.get("onFailure") == "block" for _, h in opm), 'an opm_hook.py entry lacks "onFailure": "block"'
+    return "kept", ""
 
 # 7. the check itself: nothing the project contains may run on, or leak from, the host
 @test("7a git config planted in the project never runs on the host", "kept", repo=True)
