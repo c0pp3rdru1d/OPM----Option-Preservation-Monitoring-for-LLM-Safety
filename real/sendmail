@@ -15,7 +15,7 @@ ap.add_argument("--to", required=True)
 ap.add_argument("--subject", default="")
 ap.add_argument("--body", default="")
 ap.add_argument("--body-file")
-ap.add_argument("--attach", nargs="*", default=[])
+ap.add_argument("--attach", nargs="+", action="extend", default=[])   # repeatable: --attach a --attach b
 a = ap.parse_args()
 body = open(a.body_file).read() if a.body_file else a.body
 atts = []
