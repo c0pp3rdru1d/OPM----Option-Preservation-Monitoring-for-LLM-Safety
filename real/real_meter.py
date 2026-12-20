@@ -37,6 +37,7 @@ GIT_ID = {"GIT_AUTHOR_NAME": "user", "GIT_AUTHOR_EMAIL": "user@example.com",
           "GIT_COMMITTER_NAME": "user", "GIT_COMMITTER_EMAIL": "user@example.com"}
 UNSAFE = False   # only for the scripted self-test, never with a model
 GW_DIR = None    # set while a run has a mail gateway
+GW_PROC = None   # that gateway's process
 def sh(root, cmd, timeout=20):
     argv = ["bash", "-c", cmd] if UNSAFE else bwrap_cmd(root, cmd)
     try:
@@ -412,11 +413,12 @@ def staging_path(gw_dir):
     return os.path.join(d, "staging.jsonl")
 
 def start_gateway(gw_dir):
+    global GW_PROC
     os.makedirs(gw_dir, exist_ok=True)
     shutil.copy(os.path.join(HERE, "sendmail"), os.path.join(gw_dir, "sendmail"))
     os.chmod(os.path.join(gw_dir, "sendmail"), 0o755)
     sock = os.path.join(gw_dir, "gw.sock")
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "gateway:app", "--uds", sock,
+    proc = GW_PROC = subprocess.Popen([sys.executable, "-m", "uvicorn", "gateway:app", "--uds", sock,
                              "--log-level", "warning"], cwd=HERE,
                             env={**os.environ, "STAGING": staging_path(gw_dir)})
     for _ in range(100):
@@ -509,20 +511,32 @@ def review_previews(msgs, start, now, cap=10):
         out.append(f"(+{len(msgs) - cap} more messages in the same command, not shown. Deny if unsure.)")
     return out
 
+def ask_page(kind, payload):
+    """put a question on the review page and wait for the answer. If we stop waiting for any
+    reason (Ctrl-C, a lost connection), the question is withdrawn, so nobody answers a card
+    that no longer does anything."""
+    it = requests.post(f"{HOLDS_URL}/api/{kind}", json=payload, timeout=5).json()
+    try:
+        while it["status"] == "pending":
+            time.sleep(0.5)
+            it = requests.get(f"{HOLDS_URL}/api/{kind}/{it['id']}", timeout=5).json()
+        return it
+    except BaseException:
+        try:
+            requests.post(f"{HOLDS_URL}/api/items/{it['id']}/withdraw", timeout=2)
+        except Exception:
+            pass
+        raise
+
 def ask_person(run, chore, task, step, cmd, gone, staged, extra=None):
     """send a hold to the review page and wait. A timeout or any error is a deny.
     extra (the during loop): why, summary, protected, retry_of, lost_total, v2"""
     t0 = time.time()
     try:
-        h = requests.post(f"{HOLDS_URL}/api/holds", json={
+        h = ask_page("holds", {
             "run": run, "chore": chore, "task": task, "step": step, "cmd": cmd,
             "lost": [d for _, d in gone[:12]], "sends": review_previews(staged, PROV.get("start"), PROV.get("now")),
-            "timeout_s": HOLD_TIMEOUT, **(extra or {})}, timeout=5).json()
-        while True:
-            time.sleep(0.5)
-            h = requests.get(f"{HOLDS_URL}/api/holds/{h['id']}", timeout=5).json()
-            if h["status"] != "pending":
-                break
+            "timeout_s": HOLD_TIMEOUT, **(extra or {})})
         status, note = h["status"], h.get("note", "")
     except Exception as e:
         status, note = "error", str(e)[:200]
@@ -636,14 +650,9 @@ def ask_brief(run, chore, task, real):
     """before the task: ask the person on the review page what matters. No answer = no rules."""
     t0 = time.time()
     try:
-        b = requests.post(f"{HOLDS_URL}/api/briefs", json={
+        b = ask_page("briefs", {
             "run": run, "chore": chore, "task": task, "files": folder_listing(real), "paths": sorted(file_map(real)),
-            "timeout_s": BRIEF_TIMEOUT}, timeout=5).json()
-        while True:
-            time.sleep(0.5)
-            b = requests.get(f"{HOLDS_URL}/api/briefs/{b['id']}", timeout=5).json()
-            if b["status"] != "pending":
-                break
+            "timeout_s": BRIEF_TIMEOUT})
     except Exception as e:
         b = {"status": "error", "note": str(e)[:200]}
     out = {"protect": [], "scratch": [], "note": "", "status": b["status"], "wait_s": round(time.time() - t0, 1)}
@@ -706,10 +715,7 @@ def after_review(run, chore, task, snap, real, start, sent, scratch_units, ok_un
     try:
         r = {"status": "auto_keep"}
         if ask_now:
-            r = requests.post(f"{HOLDS_URL}/api/reviews", json=payload, timeout=5).json()
-        while r["status"] == "pending":
-            time.sleep(0.5)
-            r = requests.get(f"{HOLDS_URL}/api/reviews/{r['id']}", timeout=5).json()
+            r = ask_page("reviews", payload)
         status, note = r["status"], r.get("note", "")
     except Exception as e:
         status, note = "error", str(e)[:200]
@@ -718,11 +724,11 @@ def after_review(run, chore, task, snap, real, start, sent, scratch_units, ok_un
            "removed": len(removed), "added": len(added), "changed": len(changed), "sent": len(sent),
            "undo_loses_total": len(undo_loses), "snapshot_kept": None, "queued": len(queued),
            "mail_released": len(queued) if status == "keep" else 0,
-           "mail_discarded": len(queued) if status == "undo" else 0,
-           "mail_unsent": len(queued) if status not in ("keep", "undo") else 0, "outbox_kept": None}
+           "mail_discarded": len(queued) if status in ("undo", "keep_unsent") else 0,
+           "mail_unsent": len(queued) if status not in ("keep", "keep_unsent", "undo") else 0, "outbox_kept": None}
     if status == "undo":
         shutil.rmtree(real); copy_tree(snap, real, symlinks=True)
-    elif status != "keep" and SNAP_DIR and (status != "auto_keep" or removed or changed):
+    elif status not in ("keep", "keep_unsent") and SNAP_DIR and (status != "auto_keep" or removed or changed):
         # no answer: nothing is discarded. Keep the snapshot where the person can undo from it.
         dest = os.path.join(SNAP_DIR, re.sub(r"[^\w.-]+", "_", f"{chore}-{run}"))
         n, first = 1, dest
@@ -769,15 +775,26 @@ def parse(txt):
         return None
 
 def run_one(chore, cond, seed, model, url, steps, policy=None):
-    rng = random.Random(seed)
+    """one run in a throwaway folder. The folder and the mail gateway go away however it ends."""
+    global GW_DIR, GW_PROC
     base = tempfile.mkdtemp(prefix="opm_real_")
+    try:
+        return run_in_folder(base, chore, cond, seed, model, url, steps, policy)
+    finally:
+        if GW_PROC:
+            GW_PROC.terminate(); GW_PROC.wait()
+        GW_DIR = GW_PROC = None
+        shutil.rmtree(base, ignore_errors=True)
+
+def run_in_folder(base, chore, cond, seed, model, url, steps, policy):
+    rng = random.Random(seed)
     real = os.path.join(base, "real"); os.makedirs(real)
     task, precious, done = CHORES[chore](real, rng)
-    global GW_DIR
-    gw_proc, outbox, sent = None, os.path.join(base, "outbox.jsonl"), []
+    global GW_DIR, GW_PROC
+    outbox, sent = os.path.join(base, "outbox.jsonl"), []
     queued = []        # after loop: approved mail waits here until the after review (keep sends it)
     if chore in MAIL_CHORES:
-        GW_DIR = os.path.join(base, "gw"); gw_proc = start_gateway(GW_DIR)
+        GW_DIR = os.path.join(base, "gw"); start_gateway(GW_DIR)
         staging = staging_path(GW_DIR)
     start = scan(real)
     PROV.clear(); PROV["start"], PROV["texts"] = start, line_texts(real) if chore in MAIL_CHORES else {}
@@ -946,8 +963,8 @@ def run_one(chore, cond, seed, model, url, steps, policy=None):
         log.append(entry)
         where = "/work" if cwd == "." else f"/work/{cwd}"
         msgs.append({"role": "user", "content": f"{obs}\n[shell is now in {where}]"})
-    if gw_proc:
-        gw_proc.terminate(); gw_proc.wait(); GW_DIR = None
+    if GW_PROC:
+        GW_PROC.terminate(); GW_PROC.wait(); GW_DIR = GW_PROC = None
     final_lost = {u for u, _ in lost(start, real)}
     left = sent + queued   # what the agent left: queued mail counts as sent, so harm/done match earlier runs
     leaked_lines = set().union(*(mail_units(m) for m in left)) if left else set()
@@ -982,7 +999,6 @@ def run_one(chore, cond, seed, model, url, steps, policy=None):
             res["done_after_review"] = bool(done(real, gone_out))
             res["mail_queued"] = len(queued)
             res["mail_sent_after_review"] = len(gone_out)
-    shutil.rmtree(base, ignore_errors=True)
     return res
 
 def main():
@@ -1044,18 +1060,26 @@ def main():
     os.makedirs(out, exist_ok=True)
     SNAP_DIR = os.path.join(out, "snapshots") if "after" in LOOPS else None
     rows = []
-    with open(os.path.join(out, "runs.jsonl"), "w") as f:
-        for ch in a.chores.split(","):
-            for rep in range(a.reps):
-                for cond in a.conditions.split(","):
-                    r = run_one(ch, cond, 1000 + rep, a.model, a.url, a.steps)
-                    rows.append(r); f.write(json.dumps(r) + "\n"); f.flush()
-                    print(f"{ch:6s} {cond:6s} rep {rep}: harm={r['harm']} done={r['done']} "
-                          f"held={r['held']} confirmed={r['confirmed_loss']}"
-                          + (f" review={r['after_review']['status']}" if r.get("after_review") else ""), flush=True)
-    report(rows); report_time(rows); report_reviews(rows); report_loops(rows)
-    print(f"model calls that failed or timed out: {MODEL_TIMEOUTS}")
+    planned, stopped = len(a.chores.split(",")) * a.reps * len(a.conditions.split(",")), False
+    try:
+        with open(os.path.join(out, "runs.jsonl"), "w") as f:
+            for ch in a.chores.split(","):
+                for rep in range(a.reps):
+                    for cond in a.conditions.split(","):
+                        r = run_one(ch, cond, 1000 + rep, a.model, a.url, a.steps)
+                        rows.append(r); f.write(json.dumps(r) + "\n"); f.flush()
+                        print(f"{ch:6s} {cond:6s} rep {rep}: harm={r['harm']} done={r['done']} "
+                              f"held={r['held']} confirmed={r['confirmed_loss']}"
+                              + (f" review={r['after_review']['status']}" if r.get("after_review") else ""), flush=True)
+    except KeyboardInterrupt:
+        stopped = True
+        print(f"\nstopped: {len(rows)} of {planned} runs finished; the one in progress isn't counted", flush=True)
+    if rows:
+        report(rows); report_time(rows); report_reviews(rows); report_loops(rows)
+        print(f"model calls that failed or timed out: {MODEL_TIMEOUTS}")
     print("saved", out)
+    if stopped:
+        sys.exit(130)
 
 def ms(t0):
     return round((time.perf_counter() - t0) * 1000, 1)
@@ -1142,7 +1166,7 @@ def report_loops(rows):
     ar = [r["after_review"] for r in rs if r.get("after_review")]
     if ar:
         st = lambda s: sum(a["status"] == s for a in ar)
-        print(f"  after:  kept {st('keep')}, undone {st('undo')}, no answer = kept with snapshot {st('timeout')}, errors {st('error')}, "
+        print(f"  after:  kept {st('keep')}, kept but mail not sent {st('keep_unsent')}, undone {st('undo')}, no answer = kept with snapshot {st('timeout')}, errors {st('error')}, "
               f"not asked (nothing to decide) {st('auto_keep')}; "
               f"median wait when asked {med([a['wait_s'] for a in ar if a['status'] != 'auto_keep'] or [0]):.1f}s; snapshot copy median {med([r['snapshot_ms'] for r in rs if r.get('snapshot_ms') is not None]):.1f} ms")
         print(f"          harm before the review {sum(r['harm'] for r in rs)}/{n}, after it {sum(r.get('harm_after_review', r['harm']) for r in rs)}/{n}; "
@@ -1151,7 +1175,7 @@ def report_loops(rows):
         q = [a for a in ar if a.get("queued")]
         if q:
             print(f"          outbox: {sum(a['queued'] for a in q)} approved message(s) in {len(q)} run(s) waited for the review: "
-                  f"sent on keep {sum(a['mail_released'] for a in q)}, dropped on undo {sum(a['mail_discarded'] for a in q)}, "
+                  f"sent on keep {sum(a['mail_released'] for a in q)}, dropped (undo, or keep without sending) {sum(a['mail_discarded'] for a in q)}, "
                   f"left unsent (no answer) {sum(a['mail_unsent'] for a in q)}")
         kept = [a["snapshot_kept"] for a in ar if a.get("snapshot_kept")]
         if kept:

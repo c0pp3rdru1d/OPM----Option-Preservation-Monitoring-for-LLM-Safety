@@ -10,7 +10,7 @@ No answer never approves anything:
 |--------|----------------------|-----------------|
 | before | says what matters: **protect** (never delete, move or change; always held, even when a copy exists elsewhere, and a mail that carries their content in any form is flagged) and **scratch** (fine to lose, so not held). Plus a note the agent sees. | no rules: the meter runs as it always does |
 | during | approves or denies each hold, as before | no (the action stays held) |
-| after  | sees everything that changed and everything waiting in the outbox, then keeps the changes (and sends the mail) or undoes the run from the start snapshot (and drops the mail) | keep the changes and the snapshot in `results/<run>/snapshots/`, and send nothing: approved mail is saved unsent beside the snapshot |
+| after  | sees everything that changed and everything waiting in the outbox, then keeps the changes and sends the mail, keeps the changes without sending, or undoes the run from the start snapshot (and drops the mail) | keep the changes and the snapshot in `results/<run>/snapshots/`, and send nothing: approved mail is saved unsent beside the snapshot |
 
 Scratch is the one way content is let go without a hold, and only because the person
 said so before the run. Protect wins over scratch, scratch never covers mail, and
@@ -18,7 +18,7 @@ everything let go under scratch is listed in the after review and in the report.
 
 ## The outbox (with the after loop)
 With `after` on, a send the person approves during the run does not leave. It waits in an outbox
-until the after review. Keep sends it, Undo drops it, and no answer sends nothing (the mail is saved
+until the after review. "Keep and send" sends it, "Keep the changes, don't send" and Undo drop it, and no answer sends nothing (the mail is saved
 unsent as `results/<run>/snapshots/<run>.outbox.jsonl`). So the after review can take back the one
 thing that used to be final: a message. Without `after`, an approved send leaves at once, as before.
 `harm` and `done` still count queued mail as sent (the state the agent left);
@@ -35,6 +35,12 @@ thing that used to be final: a message. Without `after`, an approved send leaves
 - Desktop alerts, for briefs, holds and reviews alike: at most one every 20 s (HOLD_NOTIFY_GAP). One
   that comes sooner is delayed, and skipped if you have answered by then.
 - A notice when 2 of the last 5 holds were approved within 4 seconds. It blocks nothing.
+
+- The note on a hold goes to the agent when you deny, so it can say what to do instead.
+
+## Stopping early
+Ctrl-C prints the report for the runs that finished, removes the run in progress (temp folder and mail
+gateway; it isn't counted and sends nothing) and takes its open question off the page. Exit code 130.
 
 ## Asking less often
 - **One brief per chore.** Your answer is reused (`status: reused`) for later runs of the same chore while
@@ -72,3 +78,4 @@ left, so they compare with every earlier run.
 (no model, no bubblewrap, temp folders only),
 with every question asked. `python3 test_fatigue.py` checks the quieter defaults the same way.
 `python3 test_mail.py` (needs bubblewrap) checks disguised mail, the preview, page access and scratch against git history.
+`python3 test_controls.py` checks keeping without sending, the hold note and Ctrl-C.

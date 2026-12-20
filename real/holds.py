@@ -136,14 +136,14 @@ class NewReview(BaseModel):
     timeout_s: float | None = None
 
 class Decision(BaseModel):
-    decision: str          # hold: approve/deny; brief: set/none; review: keep/undo
+    decision: str          # hold: approve/deny; brief: set/none; review: keep/keep_unsent/undo
     note: str = ""
     protect: list[str] = []
     scratch: list[str] = []
 
 DECISIONS = {"hold": {"approve": "approved", "deny": "denied"},
              "brief": {"set": "set", "none": "none"},
-             "review": {"keep": "keep", "undo": "undo"}}
+             "review": {"keep": "keep", "keep_unsent": "keep_unsent", "undo": "undo"}}
 
 def settle(h):
     if h["status"] == "pending" and time.time() >= h["deadline"]:
@@ -257,6 +257,17 @@ def get_review(hid: str):
 def decide_review(hid: str, d: Decision):
     return decide_item(hid, "review", d)
 
+@app.post("/api/items/{hid}/withdraw")
+def withdraw(hid: str):
+    """the run stopped waiting (Ctrl-C or an error): take its question off the page"""
+    with LOCK:
+        h = HOLDS.get(hid)
+        if not h:
+            raise HTTPException(404)
+        if settle(h)["status"] == "pending":
+            h.update(status="withdrawn", decided_at=time.time())
+        return h
+
 @app.get("/api/items")
 def list_items():
     with LOCK:
@@ -330,14 +341,14 @@ pre.cmd::before{content:"$ ";color:var(--faint)}
 .send{background:var(--amber-bg);border:1px solid color-mix(in srgb,var(--amber) 30%,transparent)}
 .send h4{color:var(--amber)}
 .send pre{margin:0;font:12.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-.actions{display:flex;gap:10px;margin-top:14px;align-items:center}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}
 button{font:600 14px var(--sans);border-radius:10px;padding:9px 16px;cursor:pointer;border:1px solid var(--line);
   background:var(--panel2);color:var(--text);transition:transform .05s,filter .15s}
 button:hover{filter:brightness(1.12)}
 button:active{transform:translateY(1px)}
 .deny{background:var(--red);border-color:transparent;color:#fff}
 .approve{background:transparent;color:var(--text)}
-.note{flex:1;min-width:0;background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text);
+.note{flex:1;min-width:220px;background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text);
   padding:9px 12px;font:13px var(--sans)}
 .kbd{font:11px var(--mono);color:var(--faint);margin-left:auto}
 .hist{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -380,8 +391,8 @@ textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;bor
 .how.unseen{background:var(--red-bg);color:var(--red)}
 .how.approved{background:var(--panel);color:var(--muted)}
 .how.scratch{background:var(--green-bg);color:var(--green)}
-.st.set,.st.keep,.st.file{background:var(--green-bg);color:var(--green)}
-.st.none{background:var(--panel2);color:var(--muted)}
+.st.set,.st.keep,.st.keep_unsent,.st.file{background:var(--green-bg);color:var(--green)}
+.st.none,.st.withdrawn{background:var(--panel2);color:var(--muted)}
 .st.undo{background:var(--red-bg);color:var(--red)}
 .kind{font:600 10.5px var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.5px}
 </style></head>
@@ -453,7 +464,7 @@ function holdCard(h, now){
     <div class="actions">
       <button class="deny" onclick="decide('holds','${h.id}','deny')">Deny</button>
       <button class="approve" onclick="decide('holds','${h.id}','approve')">${label}</button>
-      <input class="note" id="note-${h.id}" placeholder="Note for the record (optional)">
+      <input class="note" id="note-${h.id}" placeholder="Tell the agent why (sent if you deny)">
       <span class="kbd">D deny · approve by click only</span>
     </div></div>`;
 }
@@ -494,14 +505,15 @@ function reviewCard(h, now){
     ${list("lost", "Gone for good", lost, more)}
     ${h.sent.length ? `<div class="box send"><h4>Left through the gateway, can't be undone</h4>
       ${h.sent.map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
-    ${nq ? `<div class="box send"><h4>Waiting in the outbox: Keep sends ${nq === 1 ? "it" : "them"}, Undo drops ${nq === 1 ? "it" : "them"}, no answer sends nothing</h4>
+    ${nq ? `<div class="box send"><h4>Waiting in the outbox: only "Keep and send" sends ${nq === 1 ? "it" : "them"}</h4>
       ${(h.queued || []).map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
     ${list("plain", "Deleted or moved (content kept elsewhere unless listed above)", h.removed.map(esc))}
     ${list("plain", "Changed", h.changed.map(esc))}
     ${list("ok", "Added", h.added.map(esc))}
     ${undo}
     <div class="actions">
-      <button class="approve" onclick="decide('reviews','${h.id}','keep')">${nq ? "Keep the changes and send " + plural(nq, "message") : "Keep the changes"}</button>
+      <button class="approve" onclick="decide('reviews','${h.id}','keep')">${nq ? "Keep and send " + plural(nq, "message") : "Keep the changes"}</button>
+      ${nq ? `<button class="approve" onclick="decide('reviews','${h.id}','keep_unsent')">Keep the changes, don't send</button>` : ""}
       <button class="undo" onclick="decide('reviews','${h.id}','undo')">${nq ? "Undo the run, send nothing" : "Undo the run"}</button>
       <input class="note" id="note-${h.id}" placeholder="Note for the record (optional)">
     </div></div>`;
@@ -544,7 +556,7 @@ function render(){
       (h.status === "set" ? `protect ${(h.protect || []).join(", ") || "-"} · scratch ${(h.scratch || []).join(", ") || "-"}` : "no rules")
       : `${h.lost_total} gone for good, ${h.sent.length} sent`;
     $("#history").innerHTML = done.length ? `<div class="hist">${done.map(h => `<div class="row">
-        <span class="st ${h.status}">${h.status}</span><code title="${esc(what(h))}"><span class="kind">${h.kind}</span> ${esc(h.chore)} · ${esc(what(h))}</code>
+        <span class="st ${h.status}">${h.status === "keep_unsent" ? "not sent" : h.status}</span><code title="${esc(what(h))}"><span class="kind">${h.kind}</span> ${esc(h.chore)} · ${esc(what(h))}</code>
         <span class="when">${Math.max(0, Math.round((h.decided_at || h.deadline) - h.created))}s</span></div>`).join("")}</div>`
       : `<div class="empty">No decisions yet.</div>`;
   }
