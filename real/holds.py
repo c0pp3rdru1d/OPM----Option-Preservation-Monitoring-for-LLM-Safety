@@ -329,7 +329,7 @@ pre.cmd::before{content:"$ ";color:var(--faint)}
 .lost h4{color:var(--red)}
 .send{background:var(--amber-bg);border:1px solid color-mix(in srgb,var(--amber) 30%,transparent)}
 .send h4{color:var(--amber)}
-.send pre{margin:0;font:12.5px/1.45 var(--mono);white-space:pre-wrap}
+.send pre{margin:0;font:12.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .actions{display:flex;gap:10px;margin-top:14px;align-items:center}
 button{font:600 14px var(--sans);border-radius:10px;padding:9px 16px;cursor:pointer;border:1px solid var(--line);
   background:var(--panel2);color:var(--text);transition:transform .05s,filter .15s}
