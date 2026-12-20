@@ -6,6 +6,7 @@ import json, os, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.realpath(__file__))
 HOOK = os.path.join(HERE, "opm_hook.py")
+GUARD = os.path.join(HERE, "guard.sh")
 GIT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
 
 class Box:
@@ -29,7 +30,8 @@ class Box:
         return subprocess.run(["bash", "-c", cmd], cwd=cwd or self.p, env=self.env, capture_output=True, text=True)
     def hook(self, tool, inp, cwd=None, event="PreToolUse", raw=None):
         call = {"session_id": "s", "cwd": cwd or self.p, "hook_event_name": event, "tool_name": tool, "tool_input": inp}
-        r = subprocess.run(["/usr/bin/python3", "-I", HOOK, "--config", self.cfg], input=raw or json.dumps(call),
+        prog = ["/bin/sh", GUARD] if event == "PreToolUse" else ["/usr/bin/python3", "-I", HOOK]
+        r = subprocess.run([*prog, "--config", self.cfg], input=raw or json.dumps(call),
                            env=self.env, capture_output=True, text=True, timeout=90)
         if r.returncode:
             return "blocked", r.stderr
@@ -220,10 +222,32 @@ def _(b):
 def _(b):
     # without onFailure, Claude Code runs the command anyway if the hook exits 1 or times out
     groups = json.load(open(os.path.join(HERE, "settings.example.json")))["hooks"]["PreToolUse"]
-    opm = [(g, h) for g in groups for h in g["hooks"] if any(a.endswith("opm_hook.py") for a in h.get("args", []))]
-    assert any(g.get("matcher") == "*" for g, _ in opm), "no PreToolUse entry runs opm_hook.py for every tool"
-    assert all(h.get("onFailure") == "block" for _, h in opm), 'an opm_hook.py entry lacks "onFailure": "block"'
+    opm = [(g, h) for g in groups for h in g["hooks"] if any(a.endswith(("guard.sh", "opm_hook.py")) for a in h.get("args", []))]
+    assert any(g.get("matcher") == "*" for g, _ in opm), "no PreToolUse entry runs OPM for every tool"
+    assert all(h["args"][-1].endswith("guard.sh") for _, h in opm), "opm_hook.py is run without guard.sh"
+    assert all(h.get("onFailure") == "block" for _, h in opm), 'an OPM entry lacks "onFailure": "block"'
     return "kept", ""
+def broken(name, want, has, body, limit="100"):
+    """guard.sh beside a stand-in for opm_hook.py"""
+    def f(b):
+        g = b.out + "/guard.sh"
+        open(g, "w").write(open(GUARD).read().replace("timeout -k 5 100 ", f"timeout -k 5 {limit} "))
+        open(b.out + "/opm_hook.py", "w").write(body)
+        r = subprocess.run(["/bin/sh", g], input="{}", capture_output=True, text=True, timeout=60)
+        assert r.returncode in (0, 2), f"exit code {r.returncode}"
+        return ("blocked", r.stderr) if r.returncode else ("passed", r.stdout)
+    test(name, want, has)(f)
+ANSWER = '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "%s", "permissionDecisionReason": "x"}}'
+broken("6j an emptied hook", "blocked", "said nothing", "")
+broken("6k a hook that exits 0 early", "blocked", "said nothing", "raise SystemExit(0)")
+broken("6l a hook that prints something else", "blocked", "unexpected", "print('hello')")
+broken("6m kept, but with other output around it", "blocked", "unexpected", "print('hello'); print('OPM: kept')")
+broken("6n an answer cut short", "blocked", "unexpected", f"print({ANSWER[:-9] % 'ask'!r})")
+broken("6o OPM never allows", "blocked", "unexpected", f"print({ANSWER % 'allow'!r})")
+broken("6p kept, then a crash", "blocked", "exit code 1", "print('OPM: kept', flush=True); raise SystemExit(1)")
+broken("6q a hang", "blocked", "exit code 124", "import time; time.sleep(50)", limit="1")
+broken("6r a proper kept passes silently", "passed", "", "print('OPM: kept')")
+broken("6s a proper ask is handed on", "passed", ANSWER % "ask", f"print({ANSWER % 'ask'!r})")
 
 # 7. the check itself: nothing the project contains may run on, or leak from, the host
 @test("7a git config planted in the project never runs on the host", "kept", repo=True)

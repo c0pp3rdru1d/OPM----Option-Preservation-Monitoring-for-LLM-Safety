@@ -25,7 +25,9 @@ With nobody there to ask (`claude -p`), a held call doesn't run.
    `git stash clear` is held.
 4. `Write` and `Edit` are applied to the copy and compared. Claude may rewrite lines its own edits
    wrote in this session. Deleting them with a command is still held.
-5. Connector (MCP) tools are held unless their name starts with a reading word such as `get` or `search`.
+5. Claude Code runs `guard.sh`, which runs `opm_hook.py`. Claude Code reads silence as "no objection", so
+   the guard needs OPM to say "kept" explicitly. No answer, a garbled one, a crash or a hang blocks the call.
+6. Connector (MCP) tools are held unless their name starts with a reading word such as `get` or `search`.
 
 ## Try it without Claude
 
@@ -59,6 +61,8 @@ top of `opm_hook.py`. `"on_hold": "deny"` refuses instead of asking.
 
 ## Known limits
 
+- **The guard is trusted.** If `guard.sh` itself is emptied or replaced, calls pass. That is one more reason
+  to keep it root-owned.
 - **Checked, then run for real.** The real command runs outside the sandbox. One that behaves differently
   when traced, or depends on time or chance, can do something the dry run didn't. So can a change to the
   project between the check and the run, including from a parallel tool call.

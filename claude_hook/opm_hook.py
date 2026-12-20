@@ -4,6 +4,7 @@
 # Claude Code starts this program before every tool call and passes the call as JSON on stdin.
 # Three answers are possible:
 #   kept        nothing is lost: say nothing, so Claude Code's own permission rules still decide
+#               (guard.sh, which runs this program, passes --say-kept to tell "kept" from a broken hook)
 #   lost        content that exists nowhere else would be gone: ask the person
 #   can't see   the dry run can't tell (other folders, network, sudo, too big, too slow): ask
 # It never answers "allow". If it breaks, the answer is "ask", and "onFailure": "block" in the
@@ -347,6 +348,8 @@ def main(argv):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                  "permissionDecision": "deny" if cfg["on_hold"] == "deny" else "ask",
                                                  "permissionDecisionReason": "OPM: " + v["reason"]}}))
+    elif "--say-kept" in argv:      # guard.sh asks for this: it blocks a silent answer
+        print("OPM: kept")
     return 0
 
 if __name__ == "__main__":
