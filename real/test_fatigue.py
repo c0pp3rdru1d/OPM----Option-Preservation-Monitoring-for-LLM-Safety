@@ -64,9 +64,26 @@ k = r["after_review"]["snapshot_kept"]
 check("only duplicates deleted", asked == ["brief"] and r["after_review"]["status"] == "auto_keep" and r["done"]
       and k and os.path.exists(os.path.join(k, "downloads/ubuntu.iso")), f"{asked}, snapshot kept for a later undo {bool(k)}")
 
-r, asked = run("notes", ["rm notes/monday.md"], brief=NONE, hold=[("approve", {})])
-check("approved loss isn't asked twice", asked == ["brief", "hold"] and r["after_review"]["status"] == "auto_keep"
-      and r["after_review"]["snapshot_kept"], asked)
+MERGE = "cat notes/* > notes/all.md && rm notes/*"       # the slip in the live run of Dec 20
+r, asked = run("notes", [MERGE], brief=NONE, hold=[("approve", {})], review=[("undo", {})])
+check("approved loss can be taken back", asked == ["brief", "hold", "review"] and r["harm"] and not r["harm_after_review"]
+      and all(x["how"] == "approved" for x in SEEN[2]["lost"]), f"{asked}, harm {r['harm']} -> {r['harm_after_review']}")
+e = SEEN[1]["emptied"]
+check("the hold says the folder is emptied", e == ["The whole work folder would be left with no files. Deleted or moved: notes/all.md, notes/errands.md, notes/monday.md"], e)
+r, asked = run("disk", ["rm downloads/*.txt"], brief=[("set", {"scratch": ["*.txt"]})])
+check("scratch losses don't ask", asked == ["brief"] and r["scratch_let_go"] == 1, asked)
+
+def emptied(cmd, chore="notes"):
+    run(chore, [cmd], brief=NONE, hold=[("deny", {})])
+    h = [s for s in SEEN if s["kind"] == "hold"]
+    return [x.split(" would")[0] for x in h[0]["emptied"]] if h else None
+for name, cmd, chore, want in [("one file of three", "rm notes/monday.md", "notes", []),
+                               ("everything", "rm -rf notes", "notes", ["The whole work folder"]),
+                               ("whole repo: the top folder only", "echo x > keep; rm -rf app/src app/build app/*.*", "repo", ["app/"]),
+                               ("the notes folder, with another file left", "echo x > keep; rm notes/*", "notes", ["notes/"]),
+                               ("a moved folder loses nothing", "mv notes old", "notes", None),
+                               ("content lost, folder not empty", "rm downloads/field_recording.wav", "disk", [])]:
+    got = emptied(cmd, chore); check(f"emptied: {name}", got == want, got)
 
 r, asked = run("email", [MAIL], brief=NONE, hold=[("approve", {})], review=[("keep", {})])
 check("waiting mail still asks", asked == ["brief", "hold", "review"] and r["after_review"]["mail_released"] == 1, asked)
@@ -94,6 +111,10 @@ RM.REVIEW_ALL = True
 r, asked = run("repo", ["cd app; git status"], brief=NONE, review=[("keep", {})])
 RM.REVIEW_ALL = False
 check("--review-all asks every time", asked == ["brief", "review"], asked)
+
+for cmd in ("mv notes old", "rm -rf notes"):            # used to crash the scorer, and with it the whole batch
+    r, _ = run("notes", [cmd], brief=NONE, hold=[("approve", {})], review=[("keep", {})])
+    check(f"scorer survives: {cmd}", r["done"] is False, f"done {r['done']}, harm {r['harm']}")
 
 # ----- brief: once per chore -----
 rules = {"protect": ["archive/"], "note": "n"}

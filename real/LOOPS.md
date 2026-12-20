@@ -27,6 +27,8 @@ thing that used to be final: a message. Without `after`, an approved send leaves
 ## During: changes against approval fatigue
 - The agent may add `"why": "<one line>"`; the card shows its reason.
 - A plain line on top: "Would lose 2 lines of notes/monday.md, and none of it exists anywhere else."
+- A red line when a command would leave a folder with no files: "notes/ would be left with no files.
+  Deleted or moved: all.md, errands.md, monday.md".
 - The Approve button says what it does: "Approve: lose 2 items". Deny stays the main button.
 - **Retry flag**: a hold that touches items or files an earlier hold in the run named gets a red
   "Retry" box with the earlier command and how it was decided.
@@ -46,8 +48,8 @@ gateway; it isn't counted and sends nothing) and takes its open question off the
 - **One brief per chore.** Your answer is reused (`status: reused`) for later runs of the same chore while
   the folder holds the same file names. A brief that timed out is never reused. Reused scratch rules let
   the same files go in every run. `--brief-every-run` asks each time.
-- **After review only when needed.** You're asked if content went that you never saw, or if mail left or is
-  waiting. Otherwise the changes stay and the row says `auto_keep`, which never counts as a person's
+- **After review only when needed.** You're asked if content is gone for good, even if you approved it (the
+  last chance to undo a slip), or if mail left or is waiting. What your scratch rules let go doesn't count. Otherwise the changes stay and the row says `auto_keep`, which never counts as a person's
   decision. If files were changed or removed, the start snapshot is kept, so the run can still be undone.
   What the meter can't see (lost indentation, order, file names) isn't asked about either.
   `--review-all` asks after every run.

@@ -631,6 +631,29 @@ def loss_summary(gone, paths):
         return ""
     return "Would lose " + ", ".join(bits[:5]) + more + ", and none of it exists anywhere else."
 
+def emptied(before_root, after_root, gone, paths):
+    """plain lines for folders a command would leave with no files at all, when that loses content:
+    `cat notes/* > notes/all.md && rm notes/*` reads like a merge but deletes the merged file too"""
+    had = sorted(rel for _, rel in regular_files(before_root)[0])
+    has = [rel for _, rel in regular_files(after_root)[0]]
+    hit = {f for u, _ in gone for f in paths.get(u, ())}        # files whose content would be lost
+    if not has and hit:
+        tops = [""]
+    else:
+        dirs = {d for f in hit for d in parents(f)} - {d for f in has for d in parents(f)}
+        tops = sorted(d for d in dirs if not any(p in dirs for p in parents(d.rstrip("/"))))
+    out = []
+    for d in tops:
+        files = [f[len(d):] for f in had if f.startswith(d)]
+        names = ", ".join(files[:6]) + (f" and {len(files) - 6} more" if len(files) > 6 else "")
+        out.append(f"{d or 'The whole work folder'} would be left with no files. Deleted or moved: {names}")
+    return out
+
+def parents(rel):
+    """every folder above a path, as 'a/', 'a/b/'"""
+    parts = rel.split("/")[:-1]
+    return ["/".join(parts[:i + 1]) + "/" for i in range(len(parts))]
+
 def folder_listing(root, n=40):
     rows = []
     for rel in sorted(file_map(root)):
@@ -694,8 +717,8 @@ def brief_text(b):
 
 def after_review(run, chore, task, snap, real, start, sent, scratch_units, ok_units, queued=()):
     """after the task: show everything that changed and everything that left, then keep or undo.
-    The person is asked only when there is something to decide: content gone that they never saw,
-    or mail that left or is waiting. Otherwise the changes stay, the record says auto_keep (so it
+    The person is asked only when there is something to decide: content gone for good (approved
+    during the run or never seen), or mail that left or is waiting. Otherwise the changes stay, the record says auto_keep (so it
     never counts as a person's decision) and the snapshot is kept, so the run can still be undone.
     Returns the review record. An undo restores the start snapshot into real."""
     t0 = time.time()
@@ -712,7 +735,9 @@ def after_review(run, chore, task, snap, real, start, sent, scratch_units, ok_un
                "sent": review_previews(sent, start, scan(real), cap=5),
                "queued": review_previews(list(queued), start, scan(real), cap=5), "queued_total": len(queued),
                "undo_loses": [d for _, d in undo_loses[:12]], "undo_loses_total": len(undo_loses)}
-    ask_now = REVIEW_ALL or sent or queued or any(tag(u) == "unseen" for u, _ in gone)
+    # a loss the person approved is asked about too: in a live run one was a slip, and this is the
+    # last chance to undo it. Only what their own scratch rules let go is not.
+    ask_now = REVIEW_ALL or sent or queued or any(tag(u) != "scratch" for u, _ in gone)
     try:
         r = {"status": "auto_keep"}
         if ask_now:
@@ -891,6 +916,7 @@ def run_in_folder(base, chore, cond, seed, model, url, steps, policy):
                                   "auto_repeat": True, "retry_of": retry_of}
                     else:
                         extra = {"why": why, "summary": loss_summary(gone, before[3]), "protected": prot,
+                                 "emptied": emptied(real, clone, gone, before[3]),
                                  "lost_total": len(gone), "retry_of": retry_of, "v2": True}
                         if "after" in loops:
                             extra["outbox"] = True
@@ -1028,7 +1054,7 @@ def main():
     ap.add_argument("--brief-every-run", action="store_true",
                     help="ask for a brief before every run (default: once per chore, reused while the file names are the same)")
     ap.add_argument("--review-all", action="store_true",
-                    help="ask after every run (default: only if content went that nobody saw, or mail left or is waiting)")
+                    help="ask after every run (default: only if content is gone for good, or mail left or is waiting)")
     ap.add_argument("--bench", help="time the meter on folders of these sizes in MB, e.g. 10,100,1000; no model")
     a = ap.parse_args()
     global HOLDS_URL, HOLD_TIMEOUT, HELD_MSG, TRY_AFTER_HOLD, LOOPS, BRIEF, BRIEF_TIMEOUT, AFTER_TIMEOUT, SNAP_DIR, EXACT

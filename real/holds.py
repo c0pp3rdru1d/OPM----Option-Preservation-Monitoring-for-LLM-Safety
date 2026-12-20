@@ -106,6 +106,7 @@ class NewHold(BaseModel):
     why: str = ""
     summary: str = ""
     protected: list[str] = []
+    emptied: list[str] = []    # folders the command would leave with no files
     lost_total: int | None = None
     retry_of: dict | None = None
     v2: bool = False
@@ -414,7 +415,7 @@ textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;bor
   <div id="history"></div>
   <div class="foot">A brief with no answer means no extra rules. A hold with no answer is a no, and the agent is told to find another way.
     A review with no answer keeps the changes and the start snapshot, so the run can still be undone. It sends nothing from the outbox.
-    A run that lost nothing you haven't seen and has no mail waiting is kept without asking.</div>
+    A run that lost nothing for good and has no mail waiting is kept without asking.</div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
@@ -457,6 +458,7 @@ function holdCard(h, now){
   return `<div class="card ${focused === h.id ? "focus" : ""}" data-id="${h.id}">
     ${head(h, now, `step ${h.step + 1}`)}
     ${retry}<pre class="cmd">${esc(h.cmd)}</pre>${why}${sum}
+    ${list("prot", "This empties a folder", (h.emptied || []).map(esc))}
     ${list("prot", "You protected this before the run", (h.protected || []).map(esc))}
     ${list("lost", "Would be lost, and exists nowhere else", h.lost.map(esc), more)}
     ${h.sends.length ? `<div class="box send"><h4>${h.outbox ? "Would leave. Approve puts it in the outbox: it is sent only if you keep the run at the end" : "Would leave, and can't be unsent"}</h4>
