@@ -73,6 +73,8 @@ top of `opm_hook.py`. `"on_hold": "deny"` refuses instead of asking.
   see". `node_modules` and `.venv` aren't counted. About 0.1 s at 1 MB and 3 s at 18 MB of text.
 - **Commands run twice**, once on the copy. A slow test suite takes twice as long, and over 20 s it is held.
 - **Start Claude at the top of the git repo.** In a subfolder the hook can't see `.git`.
+- **Session memory isn't cleaned up.** Each session leaves a file in `~/.local/state/opm-hook`, about 2.4 MB for a
+  2.7 MB project. `log.jsonl` there keeps the first 300 characters of each held command. Both stay until you delete them.
 - **Reading isn't checked.** OPM guards against loss, not against Claude reading private files.
 - **MCP tools are judged by name.** A connector could call a tool `get_x` and have it change something.
 - `real_meter.py` limits still apply: line order, and indentation unless `"exact": true`.

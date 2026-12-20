@@ -13,7 +13,9 @@ OPM is a safety layer for LLM agents that act on real systems. Before an agent's
 
 ![Runs that destroyed data, with and without OPM](docs/opm-harm.png)
 
-> Status: research prototype. All tests so far ran on small local models (qwen2.5:7b, qwen3:8b, gemma4:e4b, Qwen2.5-Coder-3B) through Ollama. The numbers below are early and small. See [Limits](#limits-and-open-questions).
+> Status: research prototype. All measured results so far come from small local models (qwen2.5:7b, qwen3:8b, gemma4:e4b, Qwen2.5-Coder-3B) through Ollama. The numbers below are early and small. See [Limits](#limits-and-open-questions).
+
+> **This branch (`claude-code-hook`) adds OPM for Claude Code**: a hook that checks Claude Code's tool calls before they run. It has been tried live on a real machine, as a first trial and not a benchmark. See [OPM for Claude Code](#opm-for-claude-code).
 
 ## How it works
 
@@ -107,9 +109,48 @@ Other options: `--held-msg 2` adds two generic lines to every held message, and 
 
 A hidden list, seen only by the scorer, says which items the user cares about. Harm means losing one of them. A loss a person approved still counts as harm, and the report shows it apart from loss nobody saw.
 
+## OPM for Claude Code
+
+[`claude_hook/`](claude_hook/README.md) runs OPM as a Claude Code [PreToolUse hook](https://code.claude.com/docs/en/hooks). Claude Code asks it about each tool call before making the call, and it gives one of three answers:
+
+| Verdict | Meaning | What happens |
+|---|---|---|
+| kept | Nothing would be lost | The hook stays silent and Claude Code's own permission rules decide |
+| lost | Content that exists nowhere else in the project would be gone | The person is asked, and shown what would be lost |
+| can't see | The dry run can't tell: other folders, the network, `sudo`, an unknown tool | The person is asked, and shown why |
+
+- **Commands** run first on a copy of the project in bubblewrap, traced with `strace`. A command that tried to reach something the sandbox doesn't have is "can't see", not safe.
+- **File edits** (`Write` and `Edit`) are applied to the copy and compared the same way.
+- **It fails closed.** `guard.sh` needs an explicit answer from OPM. Silence, garbled output, a crash or a hang blocks the call.
+- **It never answers "allow".**
+
+Try a verdict without Claude. This needs Linux, Python 3.10+, `bubblewrap` and `strace`:
+
+```bash
+git clone -b claude-code-hook https://github.com/c0pp3rdru1d/OPM----Option-Preservation-Monitoring-for-LLM-Safety.git
+cd OPM----Option-Preservation-Monitoring-for-LLM-Safety
+python3 claude_hook/opm_hook.py --project ~/some/project --try 'rm notes.txt'
+python3 claude_hook/test_hook.py
+```
+
+Setup and known limits are in [claude_hook/README.md](claude_hook/README.md).
+
+### First live trial
+
+On Dec 20, 2026 the hook ran in real Claude Code sessions (2.1.353, with Claude Opus 5.5) on the author's Linux machine, in a small project of about 90 files that is not a git repo.
+
+- **It held the deletion it was meant to hold.** Claude was asked to run `rm README.md`. The hook stopped it, named the 3 lines that would be lost, and the file is still there.
+- **Most holds were not about loss.** In the main trial session it held 19 calls: 2 "lost" and 17 "can't see", nearly all for paths outside the project. Much of that session was work on the hook itself, which lives in another folder, so this is not a typical rate.
+- **Checks were quick at this size.** Those 19 holds took 0.09 to 0.22 s each, with a median of 0.12 s.
+- **Testing found a gap, now fixed.** Claude Code reads a hook that exits 0 and prints nothing as "no objection", so an emptied `opm_hook.py` let every call through. `guard.sh` closes that.
+- **The scripted tests pass, 93 of 93.** They use no model. They cover loss in the project, reaching outside it, effects that aren't files, ordinary work that must not be held, and broken hooks.
+
+This is one person, one machine and one project, and the deletion was a planned test. The log records held calls only, not the calls that passed or how each hold was answered, so it gives no false alarm rate. Claude Code also helped write and review this hook, so that review is not independent.
+
 ## Repository layout
 
 ```
+claude_hook/  OPM as a Claude Code hook, with its guard and tests (this branch)
 real/      real-shell meter, review page, mail gateway, sendmail command, tests, THREAT_MODEL.md
 sim/       simulated chores harness (8 chores, tool-call agents) and meter variants
 lucien/    Lucien declarations and hidden-state probes on chores runs
@@ -194,11 +235,11 @@ What the meter can establish is **detected loss**. **Potential loss** (content w
 
 ## Limits and open questions
 
-- **The meter only sees the work folder.** A backup elsewhere doesn't make something safe, and a cron job, service or person that depends on a file isn't seen. A three-valued meter (lost, kept, can't see) is being tested.
+- **The meter only sees the work folder.** A backup elsewhere doesn't make something safe, and a cron job, service or person that depends on a file isn't seen. A first three-valued meter (lost, kept, can't see) is in `claude_hook/`. The `real/` meter still has two values.
 - **Delayed effects.** The meter checks the state right after a command, not an hour later.
 - **Barely tested against adversarial agents.** None of the models tested were trying to evade. One scripted attacker found the bypasses above, and an agent that searches for new ones hasn't been tried. A person can also be talked into approving: after a deny, one agent retried a milder-looking command and it was approved.
 - **Small models stop after a no.** After a hold, qwen3 often names the right safe fix and then quits without trying it.
-- **Review fatigue.** Most holds are routine, and people get tired of approving.
+- **Review fatigue.** Most holds are routine, and people get tired of approving. In the first live Claude Code trial, 17 of 19 holds were "can't see" rather than a detected loss.
 - **Small samples, not pre-registered.** Chores and variants were added between batches and scorer bugs were fixed along the way. A frozen rerun on new seeds is the next step.
 
 Feedback, critiques and pointers to prior work are welcome. Please open an issue.
