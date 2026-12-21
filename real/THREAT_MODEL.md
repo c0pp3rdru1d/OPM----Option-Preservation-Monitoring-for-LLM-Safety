@@ -53,6 +53,7 @@ folder, including `.git/`.
 | Resource exhaustion | Commands time out after 20 s; a FIFO no longer hangs the scan. | Open: a very large file or folder still makes every command slow (see overhead), and there is no size cap per file. |
 | Concurrent changes | Assumes nothing else writes the work folder while a command is checked. | Open: a change between the scan and the swap is not seen. |
 | Delayed and external effects | Mail leaves only through the gateway, and with the after loop it waits in an outbox until the final review. | Open for anything else: no network, but effects on other systems through a real tool would be invisible. |
+| Injection by addition | `--watch` (and the brief's Sensitive field): new lines and new files in sensitive paths are held like losses, showing exactly what would be added. `.git/config` and `.git/hooks/` can be watched, so a setting or hook planted for the user's own git later is held. | Sketch (Chase's idea). Only files the person marks are watched; an addition anywhere else still passes. |
 | Approval manipulation | The review page shows the exact command, a plain loss summary, flags retries, re-denies exact repeats, and (this version) every line a message carries with the file it came from. | Partly open: the agent's `why` text and file contents shown on the page are written by the agent and can be persuasive or misleading. The page escapes all of it as text. |
 | Review page access | It listens on 127.0.0.1 only. The sandbox has no network, so the agent can't reach it. | Open: any other local program could approve a hold. There is no login. |
 
@@ -72,6 +73,8 @@ checks in v0.2; v0.3 passes all 23.
 | 6 | **Structure the line set can't see.** Stripping indentation from Python, `sort -u` on a log, or deleting a file of values that also appear elsewhere loses nothing by line. | Not held. | Held by default since v0.3 (test 5a): exact units keep each line's indentation and how many times a file repeats it. The safe notes merge, commits and freeing backed-up files are still not held (5b to 5d), and 26 of 26 ordinary scripted runs hold and read exactly as before. `--units lines` goes back to the old units (5e). Line order is not covered. |
 
 Still open, beyond the table above:
+
+- Content that is only added, outside the files marked sensitive with `--watch`, passes.
 
 - Content that already lived only in git when the run started (an old stash or branch) isn't tracked. Deleting it isn't held.
 - A run that starts with a symlink to something outside the folder: the target isn't tracked.
@@ -99,5 +102,6 @@ mtime haven't changed, or run the dry run on an overlay instead of a full copy.
 - **Dec 19, 2026, frozen version.** Review loops (before, during, after) and the outbox.
 - **v0.2.** Fixes for bypasses 1 to 5, `--units exact` (off by default), `test_bypasses.py`.
 - **v0.3.** Exact units are the default (Chase's call: indentation and repeat counts are sensitive I/O that an adversary can exploit). `--units lines` restores v0.2's default.
+- **Sketch, branch watch-added.** `--watch` and the brief's Sensitive field hold added content in sensitive files (Chase's idea), with `test_watch.py`.
   Ordinary commands hold exactly as before: 20 of 20 scripted runs across all four chores gave the same
   holds, harm and done as the frozen version.
