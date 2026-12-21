@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.local/share/opm/hook/opm_guard.py",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.json)",
+      "Read(~/.claude/settings.local.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Edit(~/.claude.json)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.local/share/opm/**)",
+      "Read(~/.local/share/opm/**)"
+    ]
+  }
+}
