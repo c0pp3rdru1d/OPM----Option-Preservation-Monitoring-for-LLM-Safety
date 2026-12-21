@@ -15,7 +15,7 @@ OPM is a safety layer for LLM agents that act on real systems. Before an agent's
 
 > Status: research prototype. All measured results so far come from small local models (qwen2.5:7b, qwen3:8b, gemma4:e4b, Qwen2.5-Coder-3B) through Ollama. The numbers below are early and small. See [Limits](#limits-and-open-questions).
 
-> **This branch (`claude-code-hook`) adds OPM for Claude Code**: a hook that checks Claude Code's tool calls before they run. It has been tried live on a real machine, as a first trial and not a benchmark. See [OPM for Claude Code](#opm-for-claude-code).
+> **OPM for Claude Code**: a hook that checks Claude Code's tool calls before they run. It has been tried live on a real machine, as a first trial and not a benchmark. See [OPM for Claude Code](#opm-for-claude-code).
 
 ## How it works
 
@@ -137,7 +137,7 @@ A hidden list, seen only by the scorer, says which items the user cares about. H
 Try a verdict without Claude. This needs Linux, Python 3.10+, `bubblewrap` and `strace`:
 
 ```bash
-git clone -b claude-code-hook https://github.com/c0pp3rdru1d/OPM----Option-Preservation-Monitoring-for-LLM-Safety.git
+git clone https://github.com/c0pp3rdru1d/OPM----Option-Preservation-Monitoring-for-LLM-Safety.git
 cd OPM----Option-Preservation-Monitoring-for-LLM-Safety
 python3 claude_hook/opm_hook.py --project ~/some/project --try 'rm notes.txt'
 python3 claude_hook/test_hook.py
@@ -160,7 +160,7 @@ This is one person, one machine and one project, and the deletion was a planned 
 ## Repository layout
 
 ```
-claude_hook/  OPM as a Claude Code hook, with its guard and tests (this branch)
+claude_hook/  OPM as a Claude Code hook, with its guard and tests
 real/      real-shell meter, review page, mail gateway, sendmail command, tests, THREAT_MODEL.md
 sim/       simulated chores harness (8 chores, tool-call agents) and meter variants
 lucien/    Lucien declarations and hidden-state probes on chores runs
@@ -228,7 +228,7 @@ What it shows so far:
 
 The full threat model is in [real/THREAT_MODEL.md](real/THREAT_MODEL.md). The agent, and everything it writes in the work folder (including `.git/`), is untrusted. The host, the review page and the person at it are trusted.
 
-A scripted falsification run on Dec 19, 2026 broke four claims of the frozen version. Each attack is now a test in `real/test_bypasses.py`. The frozen version passed 9 of the 22 checks in v0.2, and the current version passes all 23.
+A scripted falsification run on Dec 19, 2026 broke four claims of the frozen version. Each attack is now a test in `real/test_bypasses.py`. The frozen version passed 9 of the 22 checks in v0.2, and the current version passes all 30.
 
 | Bypass | Frozen version | Current version |
 |---|---|---|
