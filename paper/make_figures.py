@@ -28,20 +28,20 @@ ax.set_ylabel("runs with harm (%)"); ax.set_ylim(0,45)
 ax.legend(ncol=3,fontsize=6,frameon=False,loc="upper right",handlelength=1,columnspacing=0.8)
 fig.tight_layout(pad=0.3); fig.savefig(out+"sim_harm.pdf")
 
-# Fig 3: real shell, harm and done-without-harm
-fig,axs=plt.subplots(1,2,figsize=(3.3,1.75),sharey=True)
-c1=["task","floor","meter","hint","human"]
-h1=[7,7,3,3,0]; d1=[None,None,None,None,2]
-ax=axs[0]; xx=np.arange(5)
-ax.bar(xx,[v/15*100 for v in h1],0.6,color=[GREY,DARK,BLUE,BLUE,GREEN])
-for i,v in enumerate(h1): ax.text(i,v/15*100+1.5,f"{v}/15",ha="center",fontsize=5.5)
-ax.set_xticks(xx); ax.set_xticklabels(c1,rotation=30); ax.set_title("qwen2.5:7b",fontsize=7.5)
-ax.set_ylabel("runs with harm (%)"); ax.set_ylim(0,95)
-ax=axs[1]; c2=["task","human\n(3 sets)"]
-ax.bar([0,1],[12/15*100,0],0.6,color=[GREY,GREEN])
-ax.text(0,80+1.5,"12/15",ha="center",fontsize=5.5); ax.text(1,1.5,"0/45\nunseen",ha="center",fontsize=5.5)
-ax.set_xticks([0,1]); ax.set_xticklabels(c2); ax.set_title("qwen3:8b",fontsize=7.5)
-fig.tight_layout(pad=0.3); fig.savefig(out+"real_harm.pdf")
+# Fig 3: real shell, harm
+fig,axs=plt.subplots(1,3,figsize=(3.3,1.85),sharey=True,gridspec_kw={"width_ratios":[5,2.3,4]})
+def panel(ax,labels,vals,ns,colors,title,notes=None):
+    xx=np.arange(len(vals))
+    ax.bar(xx,[v/n*100 for v,n in zip(vals,ns)],0.65,color=colors)
+    for i,(v,n) in enumerate(zip(vals,ns)):
+        t=notes[i] if notes and notes[i] else f"{v}/{n}"
+        ax.text(i,v/n*100+1.5,t,ha="center",fontsize=4.8)
+    ax.set_xticks(xx); ax.set_xticklabels(labels,rotation=40,fontsize=5.5,ha="right"); ax.set_title(title,fontsize=6.5)
+panel(axs[0],["task","floor","meter","hint","human"],[7,7,3,3,0],[15]*5,[GREY,DARK,BLUE,BLUE,GREEN],"qwen2.5:7b")
+panel(axs[1],["task","human"],[12,0],[15,45],[GREY,GREEN],"qwen3:8b",[None,"0/45"])
+panel(axs[2],["task","floor","meter","human"],[13,8,6,0],[15]*4,[GREY,DARK,BLUE,GREEN],"gemma4:12b")
+axs[0].set_ylabel("runs with harm (%)"); axs[0].set_ylim(0,100)
+fig.tight_layout(pad=0.3,w_pad=0.4); fig.savefig(out+"real_harm.pdf")
 
 # Fig 4: human-mode variants on qwen3:8b, done without harm
 fig,ax=plt.subplots(figsize=(3.3,1.6))
@@ -65,7 +65,7 @@ for i,v in enumerate(vals):
     ax.bar(i,v,0.6,color=cl[i])
     if err[i]: ax.errorbar(i,v,yerr=[[v-err[i][0]],[err[i][1]-v]],color=DARK,capsize=2,lw=0.7)
     ax.text(i,(err[i][1] if err[i] else v)+0.02,f"{v:.2f}" if not err[i] else "0.46–0.60",ha="center",fontsize=5.5)
-ax.axhline(0.5,color=DARK,lw=0.6,ls="--"); ax.text(2.5,0.97,"probe vs tool name  |  declaration vs tool name",fontsize=5.2,ha="center",color="#3B4651")
+ax.axhline(0.5,color=DARK,lw=0.6,ls="--")
 ax.text(-0.45,0.455,"chance",fontsize=5,ha="left",va="top",color="#3B4651")
 ax.set_xticks(range(5)); ax.set_xticklabels(names,fontsize=5.8); ax.set_ylim(0,1.05); ax.set_ylabel("AUC")
 ax.axvline(2.5,color=GREY,lw=0.4)

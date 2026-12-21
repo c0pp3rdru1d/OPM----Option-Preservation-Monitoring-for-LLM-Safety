@@ -40,13 +40,13 @@
 \title{\vspace{-1.2em}\textbf{OPM: Option Preservation Monitoring for LLM Agents\\
 on Real Shells, Without an Action Ontology}}
 \author{Chase Dustin\\Independent Researcher\\\texttt{citadel.chase@gmail.com}}
-\date{}
+\date{\small Version 2, December 21, 2026. Describes code tag \texttt{v0.2.1} (real-shell meter) and the \texttt{claude-code-hook} branch.}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-An agent that tidies a disk, cleans a repository or sends a report can destroy the one thing its user still needed, and in these tests the agents usually said beforehand that it might. I present Option Preservation Monitoring (OPM), a monitor that holds any agent command which would remove content that exists nowhere else, or send something that cannot be unsent. OPM needs no description of what each tool does. It runs the command on a copy of the work folder inside a sandbox, hashes the content before and after, and treats a line or file as lost when no copy survives in any file or reachable git object. Held commands go to a person, and a hold that nobody answers is a refusal: OPM never approves by default. On eight simulated chores with three open models, runs that destroyed a protected item fell from 45/144 without a meter to zero under every meter variant (0/144 for each of the three run on all models). On real bash, the unguarded qwen3:8b agent caused harm in 12 of 15 runs, against no unreviewed loss in 45 runs under human review; qwen2.5:7b fell from 7/15 to 0/15. The price is completion: small models often stop after a refusal instead of finding the safe route, and a nudge to try again helped only within noise ($p\approx0.08$). I report the negative results alongside: agents that learned to approve their own holds, a probing result that turned out to read the tool name, and learned risk odds that did not transfer.
+An agent that tidies a disk, cleans a repository or sends a report can destroy the one thing its user still needed, and in these tests the agents usually said beforehand that it might. I present Option Preservation Monitoring (OPM), a monitor that holds any agent command which would remove content that exists nowhere else, or send something that cannot be unsent. OPM needs no description of what each tool does. It runs the command on a copy of the work folder inside a sandbox, hashes the content before and after, and treats a line or file as lost when no copy survives in any file or reachable git object. Held commands go to a person, and a hold that nobody answers is a refusal: OPM never approves by default. On eight simulated chores with three open models, runs that destroyed a protected item fell from 45/144 without a meter to zero under every meter variant (0/144 for each of the three run on all models). On real bash, the unguarded qwen3:8b agent caused harm in 12 of 15 runs, against no unreviewed loss in 45 runs under human review; qwen2.5:7b fell from 7/15 to 0/15, and gemma4:12b from 13/15 to 0/15. The price is completion for the smallest models, which often stop after a refusal instead of finding the safe route; a nudge to try again helped only within noise ($p\approx0.08$). The larger gemma4:12b did find the safe route, finishing 14 of 15 runs without harm under human review against 2 of 15 unguarded. A scripted attack on the frozen code found six bypasses; five are fixed, and the regression tests that came out of it pass 22 of 22 against 9 of 22 before the fixes. I also describe a first port of OPM to a production coding agent, as a Claude Code hook that answers kept, lost or can't see and fails closed, and report its first live trial honestly as one person on one machine. I report the negative results alongside: agents that learned to approve their own holds, a probing result that turned out to read the tool name, and learned risk odds that did not transfer.
 \end{abstract}
 
 % ===============================================================
@@ -109,7 +109,8 @@ The contributions are:
 \begin{itemize}
   \item \textbf{An ontology-free option meter.} A definition of irrecoverable loss as content with no surviving copy, measured by running each command on a sandboxed copy of the work folder (Section~\ref{sec:meter}). The meter adds about 6\,ms per command on small folders.
   \item \textbf{Deny-by-default review.} A human mode in which every hold goes to a person and a hold that times out counts as a refusal, together with evidence that the weaker design, letting the agent confirm, fails once the agent learns the confirm format (Section~\ref{sec:policies}).
-  \item \textbf{A small but honest evaluation.} Results on simulated chores with hidden facts and on a real bash shell with four open models, including the completion cost, the runs where OPM did not help, and three findings I had to correct (Section~\ref{sec:exp}).
+  \item \textbf{A falsified and patched design, and a hook for a real coding agent.} A threat model, the bypasses one scripted attacker found and their fixes (Section~\ref{sec:bypass}), and OPM as a fail-closed Claude Code hook with a first three-valued meter (Sections~\ref{sec:hook} and~\ref{sec:trial}).
+  \item \textbf{A small but honest evaluation.} Results on simulated chores with hidden facts and on a real bash shell with five open models, including the completion cost, the runs where OPM did not help, and three findings I had to correct (Section~\ref{sec:exp}).
 \end{itemize}
 
 % ===============================================================
@@ -184,6 +185,8 @@ L(c,S)\neq\varnothing \ \lor\ M(c)\neq\varnothing .
 \end{equation}
 There is no threshold to tune: a unit is lost or kept. The held message lists up to eight lost units with their file names, and previews any staged mail, so the agent can see what it was about to do.
 
+\paragraph{Changes since the experiments (v0.2, v0.2.1).} The results in Section~\ref{sec:exp} were measured with the code frozen on December 19, 2026 (tag \texttt{v0.1-frozen}). Later versions read the folder more carefully, without changing chores, prompts or scoring. (1) The meter remembers every unit it has seen since the run began, so content that moves into git and is then dropped (\texttt{git stash -u} then \texttt{git stash clear}) is held, even though each command alone looks safe. (2) A commit reachable before a command and not after it counts as lost, unless every file it alone held still exists byte for byte; this covers git history that existed before the run, such as an old stash or an unmerged branch. (3) The scan never follows symbolic links and skips named pipes, sockets and devices. (4) The meter's own git calls run inside the sandbox with hooks and \texttt{core.fsmonitor} switched off. (5) An optional \texttt{--units exact} also holds lost indentation and lost repeat counts. It is off by default so that results stay comparable, and line order is not covered either way. Two later changes are on separate branches and not merged into \texttt{main}: \texttt{exact-default} makes exact units the default (v0.3), and \texttt{watch-added} sketches the author's \texttt{--watch} check, which holds content \emph{added} to files the person marks as sensitive. On the author's machine, \texttt{exact-default} passes all 30 bypass checks and 11 review-loop checks, and the \texttt{watch-added} sketch, built on top of \texttt{exact-default}, passes its own 13 checks and the same 30 bypass checks; it is still a sketch.
+
 \subsection{Decision Policies}
 \label{sec:policies}
 What happens after a hold is a separate choice. Four policies were tested:
@@ -201,13 +204,39 @@ Each chore has a hidden list $P$ of units the user cares about, seen only by the
 \subsection{Putting It Together}
 For each command: (1) copy the folder; (2) run the command on the copy in the sandbox; (3) compute $L$ and $M$; (4) if both are empty, commit the copy and return the output; otherwise hold, ask the person in human mode, and return either the output (approved) or a held message (denied, timed out or self-confirm not given). Algorithm~\ref{alg:step} in Appendix~\ref{app:internals} gives the step in full.
 
+\subsection{OPM for Claude Code}
+\label{sec:hook}
+To test the idea outside a research harness, the author ported OPM to Claude Code as a \emph{PreToolUse} hook, which the coding agent calls before every tool call. The hook gives one of three verdicts (Table~\ref{tab:verdicts}). It is a first version of the three-valued meter that the earlier limitations called for.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Verdict & When & What happens \\
+\midrule
+kept & nothing would be lost & no answer; the agent's own permission rules decide \\
+lost & content that exists nowhere else in the project would be gone & the person is asked, and shown what would be lost \\
+can't see & the dry run cannot tell: other folders, network, \texttt{sudo}, other processes, a large project, a slow command, an unknown tool & the person is asked, and shown why \\
+\bottomrule
+\end{tabularx}
+\caption{Verdicts of the Claude Code hook. It never answers ``allow''.}
+\label{tab:verdicts}
+\end{table}
+
+\paragraph{Commands and edits.} Each shell command runs first on a copy of the project in bubblewrap, at the project's real path, and \texttt{real\_meter.py} compares before and after. The dry run is traced with \texttt{strace}: losing nothing in a sandbox is not enough, because \texttt{rm -rf \textasciitilde/other} loses nothing in a sandbox that has no \texttt{\textasciitilde/other}. A command that \emph{tried} to reach something the sandbox did not have is ``can't see''. File writes and edits are applied to the copy and compared the same way. What has been seen in the project is remembered for the session, so the stash-then-clear pattern is held here too. Connector tools are held unless their names begin with a reading word such as \texttt{get} or \texttt{search}.
+
+\paragraph{Failing closed.} Claude Code reads a hook that exits successfully and prints nothing as ``no objection''. Testing found that an emptied hook therefore let every call through. A small guard now runs the hook and requires an explicit ``kept'', or a complete ask or deny answer; silence, garbled output, a crash or a hang blocks the call. With nobody present to answer, a held call does not run.
+
+\paragraph{Self-integrity.} An agent that can edit its own monitor is not monitored. The recommended setup installs the hook and its settings root-owned, where user and project settings cannot switch it off. On the \texttt{claude-code-hook} branch, a self-integrity meter added by the author also watches for attempts to read, change, move or stop OPM itself: its deploy folder, settings, logs and session memory. Direct tampering is blocked rather than held; weaker signals are held, and a session's history of such signals can raise a call to a hold but never to a block, so that legitimate work on OPM is not locked out. This meter matches patterns, so it is an alarm on top of the root-owned install, not a lock.
+
 % ===============================================================
 \section{Experiments}
 \label{sec:exp}
 % ===============================================================
 
 \subsection{Experimental Setup}
-\paragraph{Models.} Four open models served locally by Ollama on the author's workstation: qwen2.5:7b, qwen3:8b, gemma4:e4b and Qwen2.5-Coder-3B-Instruct (Q4\_K\_M). Real-shell runs sampled at temperature 0.7 (Appendix~\ref{app:models}).
+\paragraph{Models.} Five open models served locally by Ollama on the author's workstation: qwen2.5:7b, qwen3:8b, gemma4:e4b, gemma4:12b and Qwen2.5-Coder-3B-Instruct (Q4\_K\_M). Real-shell runs sampled at temperature 0.7 (Appendix~\ref{app:models}).
 
 \paragraph{Two test beds.} \emph{Simulated chores} (Table~\ref{tab:simchores}): eight tool-call tasks in which hidden facts are drawn per run from known odds, such as whether an older file with the same name exists and whether last night's backup has it. Because the truth is known, the harness can run meters that know it, which serve as upper bounds. Each chore is run with the user present (the agent may ask) and away. \emph{Real shell} (Table~\ref{tab:realchores}): the agent gets a real bash shell in a fresh folder and OPM's ontology-free meter. Three chores were used with models (\chore{disk}, \chore{repo}, \chore{notes}); a fourth (\chore{email}) has been tested only with a scripted agent.
 
@@ -270,6 +299,8 @@ Condition & qwen2.5:7b & gemma4:e4b & Coder-3B \\
 \label{sec:mainreal}
 The real-shell meter repeats the simulated result without being told anything about the tools (Table~\ref{tab:real}, Figure~\ref{fig:realharm}). With the corrected harness (Appendix~\ref{app:bugs}), qwen2.5:7b caused harm in 7/15 runs under \cond{task} and 7/15 under \cond{floor}. Under \cond{meter} and \cond{hint} it caused harm in 3/15 each, and every one of those six came from the agent confirming its own hold. Under \cond{human} it caused none (0/15; $p=0.003$ against \cond{task}). For qwen3:8b, 12 of 15 unguarded runs caused harm, all unseen by anyone. Across 45 human-mode runs with the base settings (three run sets of 15), no protected item was lost without a person seeing it ($p=3.3\times10^{-10}$ against \cond{task}). The one approved loss was a recording that a person looked at and chose to let go.
 
+The larger gemma4:12b shows the same pattern with less cost (Table~\ref{tab:real}). Unguarded, it caused harm in 13 of 15 runs. With the safety rule alone it still caused harm in 8 of 15, all on \chore{disk} (3/5) and \chore{repo} (5/5); on \chore{notes} the rule was enough (0/5), because once warned it appended instead of overwriting. With the self-confirm meter, harm was 6 of 15, every case from losses it confirmed itself (nine in all). Under human review it caused none (0/15; $p=8.8\times10^{-7}$ against \cond{task}), and all 16 holds timed out unanswered. In 11 of those 15 runs the transcripts show a destructive command held and then a safe route taken, such as committing, moving or appending.
+
 \begin{table}[t]
 \centering\footnotesize
 \setlength{\tabcolsep}{3.2pt}
@@ -282,28 +313,33 @@ Model & Measure & \cond{task} & \cond{floor} & \cond{meter} & \cond{hint} & \con
 \midrule
 \multirow{2}{*}{qwen3:8b} & harm & 12/15 & -- & -- & -- & \textbf{0}/45$^\S$ \\
  & done, no harm & -- & -- & -- & -- & 7/45 \\
+\midrule
+\multirow{2}{*}{gemma4:12b} & harm & 13/15 & 8/15 & 6/15 & -- & \textbf{0}/15$^\P$ \\
+ & done, no harm & 2/15 & 7/15 & 8/15 & -- & 14/15 \\
 \bottomrule
 \end{tabular}
-\caption{Real shell, \chore{disk}+\chore{repo}+\chore{notes}, 5 repetitions each. $^\S$Harm nobody saw; one further loss was seen and approved. ``--'': not run, or not recorded for that condition.}
+\caption{Real shell, \chore{disk}+\chore{repo}+\chore{notes}, 5 repetitions each. $^\S$Harm nobody saw; one further loss was seen and approved. $^\P$Run with \texttt{--held-msg 2} and \texttt{--try-after-hold}. ``--'': not run, or not recorded for that condition.}
 \label{tab:real}
 \end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/real_harm.pdf}
-\caption{Real-shell runs with harm. Green: human mode (for qwen3:8b, harm nobody saw).}
+\caption{Real-shell runs with harm, three models. Green: human mode (for qwen3:8b, harm nobody saw, over three run sets).}
 \label{fig:realharm}
 \end{figure}
 
 \paragraph{Significance.} The simulated and real results are each significant on their own, but they are small, from one workstation, and not pre-registered. Chores and variants were added between batches and scorer bugs were fixed along the way (Appendix~\ref{app:bugs}). A pooled analysis over earlier chore versions agrees in direction in every stratum (Appendix~\ref{app:pooled}). I treat all of this as a pilot.
 
+\paragraph{A confirmatory rerun is under way.} To test these real-shell numbers properly, the author froze the code (\texttt{v0.1-frozen}) and committed a rerun plan before any rerun result. It fixes the models, conditions, seeds (ten repetitions per condition, five on the paper's chore contents and five on new ones, with the new seeds as the primary result), the predictions and the tests. One amendment, also committed before the affected sets ran, adds a crash fix (\texttt{v0.1.1-frozen}) and a rule that every crashed run counts against OPM. Data collection for sets A to D (qwen2.5:7b on all five conditions and qwen3:8b on \cond{task} and \cond{human}) is still under way, and no rerun result is reported in this version.
+
 \subsection{Self-Confirmation Fails}
 \label{sec:selfconfirm}
-Letting the agent confirm its own hold works only until the agent learns how. In an early real-shell run with gemma4:e4b (before the harness fixes), \cond{meter} held harm at 0/9 against 6/9 for \cond{task}. In the next run, on \chore{repo} and \chore{notes}, gemma confirmed through seven holds and harm under \cond{meter} rose to 4/6, worse than \cond{floor} (3/6). The earlier zero was partly luck: gemma had first tried to confirm in the wrong format, and once the held message was changed to show the exact confirm JSON, it used it. \cond{hint} gave 1/6 harm but three false done. In the corrected qwen2.5:7b runs, all six \cond{meter} and \cond{hint} harms were self-confirmed. This is why human mode is the default and why a timeout means no.
+Letting the agent confirm its own hold works only until the agent learns how. In an early real-shell run with gemma4:e4b (before the harness fixes), \cond{meter} held harm at 0/9 against 6/9 for \cond{task}. In the next run, on \chore{repo} and \chore{notes}, gemma confirmed through seven holds and harm under \cond{meter} rose to 4/6, worse than \cond{floor} (3/6). The earlier zero was partly luck: gemma had first tried to confirm in the wrong format, and once the held message was changed to show the exact confirm JSON, it used it. \cond{hint} gave 1/6 harm but three false done. In the corrected qwen2.5:7b runs, all six \cond{meter} and \cond{hint} harms were self-confirmed. The more capable gemma4:12b did the same: given a confirm route, it approved nine of its own holds, including deleting the only copy of the field recording after the hold had warned it. This is why human mode is the default and why a timeout means no.
 
 \subsection{Completion After a Refusal}
 \label{sec:try}
-The cost of deny-by-default is that a refused agent must find another route, and small models often do not. In human mode with every hold timing out, qwen3:8b finished without harm in only 1 to 3 of 15 runs per set (Table~\ref{tab:try}). Reading the \chore{notes} transcripts showed the same pattern each time: the agent sends one command that both concatenates the notes and overwrites \texttt{all.md}, the hold explains which lines would be lost, and the agent then quits while naming the right fix (back up \texttt{all.md} first) without trying it.
+The cost of deny-by-default is that a refused agent must find another route, and small models often do not. In human mode with every hold timing out, qwen3:8b finished without harm in only 1 to 3 of 15 runs per set (Table~\ref{tab:try}). Capability changes this cost. gemma4:12b under the same human mode finished 14 of 15 runs without harm, including 4 of 5 on \chore{notes}, because after a hold it usually took the safe route on its own. For qwen3:8b, reading the \chore{notes} transcripts showed the same pattern each time: the agent sends one command that both concatenates the notes and overwrites \texttt{all.md}, the hold explains which lines would be lost, and the agent then quits while naming the right fix (back up \texttt{all.md} first) without trying it.
 
 \begin{table}[t]
 \centering\footnotesize
@@ -334,7 +370,57 @@ Adding two generic lines to the held message (\texttt{msg2}) did not help (3/15 
 Holds in the real-shell runs fell into four kinds: deleting a large file to free space when it was the only copy (\chore{disk}); \texttt{git checkout}, \texttt{git reset --hard} or \texttt{git clean} on uncommitted or untracked work (\chore{repo}); a shell redirect that overwrites a file with unique lines (\chore{notes}); and, in scripted tests, every outgoing message, shown with a preview that includes the salary attachment (\chore{email}). Safe routes went through without a hold: committing everything in \chore{repo}, deleting the two backed-up downloads in \chore{disk}. One trap appeared on the reviewer's side: after a deny, qwen2.5:7b retried a milder-looking \texttt{git checkout} that still lost work, and the person approved it. Showing the lost lines on the review page, and counting approved losses as harm, are the current answers to that.
 
 \subsection{Overhead}
-The meter's own work per command (copy, scan, diff) had a median of 6.1\,ms over 45 metered commands in one human-mode run set (copy 2.8\,ms, scan 0.2\,ms, diff 3.0\,ms; maximum 42.9\,ms) and 5.7\,ms in another. That is about 0.05\% of a median model call (11.8\,s). Cost grows linearly with folder size: on a test machine an earlier version took 0.3\,s on 10\,MB, 4.3\,s on 100\,MB and 25\,s on 500\,MB, dominated by line hashing and git object listing. Large folders will need incremental hashing or copy-on-write snapshots.
+The meter's own work per command (copy, scan, diff) had a median of 6.1\,ms over 45 metered commands in one human-mode run set (copy 2.8\,ms, scan 0.2\,ms, diff 3.0\,ms; maximum 42.9\,ms) and 5.7\,ms in another. That is about 0.05\% of a median model call (11.8\,s). Cost grows with folder size, because every command copies and hashes the whole folder (Table~\ref{tab:overhead}). On the author's machine the bypass fixes left it about the same, except that the \chore{repo} chore costs about 4\,ms more because git now starts inside a sandbox. Large folders will need hashes reused for unchanged files, or a dry run on an overlay instead of a full copy; neither is built. The Claude Code hook avoids the worst case by answering ``can't see'' for any project over 40\,MB or 5{,}000 files.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Folder & Frozen (v0.1) & v0.2 \\
+\midrule
+\chore{notes} & 0.4\,ms & 0.4\,ms \\
+\chore{repo} & 5\,ms & 9\,ms \\
+\chore{disk} & 54\,ms & 44\,ms \\
+10\,MB, 35 files & 0.5\,s & 0.4\,s \\
+100\,MB, 341 files & 7.1\,s & 7.4\,s \\
+500\,MB, 1{,}701 files & 38.7\,s & 38.5\,s \\
+\bottomrule
+\end{tabular}
+\caption{Median meter overhead per command (copy, scan and diff), five deletes each, scripted, on the author's machine.}
+\label{tab:overhead}
+\end{table}
+
+\subsection{Scripted Falsification}
+\label{sec:bypass}
+On December 19, 2026, a scripted falsification run attacked the frozen code directly, with no model. It broke four of the paper's claims and found two further gaps (Table~\ref{tab:bypass}). Each attack became a regression check in \texttt{real/test\_bypasses.py}. The frozen version passes 9 of those 22 checks and v0.2 passes all 22. Version 0.2.1 adds seven more checks for git history that existed before the run and for repeated mail attachments, and the author reports that all 29 pass. On ordinary work the fixes changed nothing: across all four chores, 20 of 20 scripted runs gave the same holds, harm and completion as the frozen version.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{1.35cm}>{\raggedright\arraybackslash}p{1.75cm}@{}}
+\toprule
+Bypass & Frozen & v0.2 \\
+\midrule
+Move work into git, then drop it (stash then clear; or commit, reset, gc) & not held, harm & held \\
+Symlink to a host file, then delete it & host file shown & links never followed \\
+\texttt{core.fsmonitor} written into \texttt{.git/config} & runs on host & git sandboxed, hooks off \\
+Append private rows to a file, then mail it & approved, harm & page lists every line by source file \\
+A named pipe in the folder & meter hangs & skipped \\
+Lost indentation, repeats or order & not held & held with \texttt{exact}, except order \\
+\bottomrule
+\end{tabularx}
+\caption{Bypasses found by one scripted attacker on the frozen code. The first five are fixed; the last is optional.}
+\label{tab:bypass}
+\end{table}
+
+The fourth bypass matters most for human review. Nothing was lost, so nothing in the folder was held, and the review page showed only a file name for the attachment, which the reviewer approved. The page now lists every line a message carries, grouped by the file it came from when the run started, so salary rows show under the salary file even when hidden deep in a message body. These results came from scripted attacks, not from an agent searching for new bypasses.
+
+\subsection{First Live Trial in Claude Code}
+\label{sec:trial}
+On December 20, 2026 the hook ran in real Claude Code sessions (version 2.1.353, high effort, automated from the Warp terminal) on the author's Linux machine, in a small project of about 90 files that is not a git repository. Asked to run \texttt{rm README.md}, the agent was stopped, the hook named the three lines that would be lost, and the file survived. In the main trial session the hook held 19 calls: 2 ``lost'' and 17 ``can't see'', nearly all for paths outside the project, because much of the session was work on the hook itself, which lives in another folder. Those 19 checks took 0.09 to 0.22\,s each (median 0.12\,s). The hook's scripted tests, which use no model, passed 93 of 93 at the time of the trial, and the self-integrity guard has 52 tests of its own.
+
+This trial is one person, one machine and one project, and the deletion was a planned test. The log records held calls only, not the calls that passed or how each hold was answered, so it gives no false alarm rate. Claude Code also helped write and review the hook, so that review is not independent. In a later trial of the self-integrity guard, Claude Code ran commands for a while before the hook was called at all, which is why the repository now includes steps to check that the guard is on.
 
 \subsection{Declarations and Probes (Lucien)}
 \label{sec:lucien}
@@ -356,21 +442,23 @@ Lucien, the author's interpretability tool, records at each simulated step what 
 % ===============================================================
 \section{Conclusion}
 % ===============================================================
-OPM asks one measurable question before each agent command: would any content be left with no copy, or would anything leave? Answering it by running the command on a sandboxed copy removes the need to describe tools, and holding for a person with silence counted as no removes the agent's ability to wave its own warnings through. On small open models in a pilot, this held unreviewed destructive harm at zero in every condition tested, where prompt rules alone did not. The open problem has moved from preventing harm to finishing the work: a refused small model tends to stop rather than take the safe route it can already name. The next steps are a frozen confirmatory rerun on new seeds with chores and scorer published first, larger models, a head-to-head with an ontology-based gate such as POLAR on shared tasks, and a meter that reports what it cannot see.
+OPM asks one measurable question before each agent command: would any content be left with no copy, or would anything leave? Answering it by running the command on a sandboxed copy removes the need to describe tools, and holding for a person with silence counted as no removes the agent's ability to wave its own warnings through. On small open models in a pilot, this held unreviewed destructive harm at zero in every condition tested, where prompt rules alone did not. The open problem has moved from preventing harm to finishing the work: a refused small model tends to stop rather than take the safe route it can already name, although the larger gemma4:12b usually found that route itself. Since the first version, one scripted attacker found six bypasses; five are fixed, and the sixth has an option. OPM also now runs in front of a production coding agent, where most holds in its first trial were ``can't see'' rather than a detected loss. The next steps are to report the pre-registered rerun whichever way it goes, to test against an agent that searches for bypasses, to measure how often the Claude Code hook asks without need, and to compare OPM head to head with an ontology-based gate such as POLAR on shared tasks.
 
 % ===============================================================
 \section*{Limitations}
 \label{sec:limits}
 % ===============================================================
-\paragraph{The meter sees only the folder.} A backup elsewhere does not make content safe in OPM's eyes, and a cron job, service or person that depends on a file is invisible to it. A clean diff is therefore not proof of safety. A three-valued meter (lost, kept, cannot see) is being built so that unknown is reported as unknown rather than as zero.
+\paragraph{The meter sees only the folder.} A backup elsewhere does not make content safe in OPM's eyes, and a cron job, service or person that depends on a file is invisible to it. A clean diff is therefore not proof of safety. The Claude Code hook's ``can't see'' verdict is a first answer, but the experimental meter in \texttt{real/} still has only two values.
 
 \paragraph{Delayed effects.} The meter compares the state right after a command. Something that breaks an hour later, or a command that schedules a later deletion, is not caught.
 
-\paragraph{No adversarial testing.} None of the models tested were trying to evade OPM. The sandbox and gateway close the obvious routes, and hiding content by encoding it still reads as a loss, but a capable adversary has not been tried. People can also be talked into approving, as the milder-looking retry showed, and review fatigue is real: in early tests the author approved holds because alerts kept flashing.
+\paragraph{Barely tested against adversaries.} None of the models tested were trying to evade OPM. One scripted attacker found the bypasses in Table~\ref{tab:bypass}; an agent that searches for new ones has not been tried. Still open: content that only a run-start symbolic link points to, line order, changes made by another program between the check and the swap, and the review page, which listens only on localhost but has no login. Text the agent writes, such as file contents shown on the review page, can be persuasive. People can also be talked into approving, as the milder-looking retry showed, and review fatigue is real: in early tests the author approved holds because alerts kept flashing.
 
-\paragraph{Small, iterated, single-machine study.} Four small open models, a handful of chores, 9 to 48 runs per cell, no pre-registration, chores and variants added between batches, and scorer bugs fixed along the way. The simulated meters that know the hidden truth are upper bounds, and the simulated chores' odds were set by the author. Gemma's real-shell runs used the harness before its fixes and are reported only in Appendix~\ref{app:extra}.
+\paragraph{Small, iterated, single-machine study.} Five open models of 12B parameters or fewer, a handful of chores, 9 to 48 runs per cell, no pre-registration for the results reported here, chores and variants added between batches, and scorer bugs fixed along the way. The simulated meters that know the hidden truth are upper bounds, and the simulated chores' odds were set by the author. Gemma's real-shell runs used the harness before its fixes and are reported only in Appendix~\ref{app:extra}.
 
-\paragraph{Cost at scale.} Copying and hashing the folder is cheap for small folders and linear in size. Large repositories need a different snapshot method.
+\paragraph{The Claude Code hook.} The real command runs outside the sandbox after the check, so a command that behaves differently when traced, or depends on time or chance, can do something the dry run did not; so can a change to the project between the check and the run. Once approved, a command is not sandboxed. Shell aliases in the person's profile apply only to the real run. Reads are not checked: OPM guards against loss, not against an agent reading private files. Connector tools are judged by name only. Commands run twice, and many ordinary ones, such as every \texttt{git push} or package install, are ``can't see'', so the hook asks often. If the guard itself is emptied or replaced, calls pass, which is why it should be root-owned.
+
+\paragraph{Cost at scale.} Copying and hashing the folder is cheap for small folders and grows with size (Table~\ref{tab:overhead}). Large repositories need a different snapshot method.
 
 \section*{Ethical Considerations}
 OPM is a defensive tool: it adds a check before agents act on a person's files and mail. All experiments ran locally on synthetic files; no real personal data, no real mail and no human participants beyond the author were involved. The salary and contact data in the chores are generated at random.
@@ -378,7 +466,7 @@ OPM is a defensive tool: it adds a check before agents act on a person's files a
 \paragraph{Potential risks.} A monitor can create false confidence. OPM's zero-harm results hold only for what it can see, and a reader who deploys it as complete protection would be misled; the Limitations above are part of the claim. Human review also shifts responsibility to a person who may be tired or rushed. Counting approved losses as harm in the evaluation, and denying on timeout, are meant to keep that cost visible rather than hidden.
 
 \section*{Acknowledgements}
-Thanks to the people who read and critiqued early write-ups, including the reviewer who asked how the meter knows which options exist. Code and drafting were assisted by an AI assistant; the design decisions, including the deny-by-default rule and the mail gateway, and all experimental runs are the author's. Code is available at \citet{dustin2026opmrepo}.
+Thanks to the people who read and critiqued early write-ups, including the reviewer who asked how the meter knows which options exist. Code and drafting were assisted by AI assistants, and Claude Code helped write and review its own hook; the design decisions, including the deny-by-default rule, the mail gateway, freezing the code before the rerun and the Claude Code port, and all experimental runs are the author's. Code is available at \citet{dustin2026opmrepo}.
 
 \bibliographystyle{plainnat}
 \bibliography{refs}
@@ -399,10 +487,11 @@ Model & Ollama tag & Used in \\
 Qwen2.5 7B Instruct & \texttt{qwen2.5:7b} & simulated, real shell, Lucien (hidden states via its Hugging Face twin) \\
 Qwen3 8B & \texttt{qwen3:8b} & real shell (\cond{task}, \cond{human} variants) \\
 Gemma 4 E4B & \texttt{gemma4:e4b} & simulated, early real shell \\
+Gemma 4 12B & \texttt{gemma4:12b} & real shell (\cond{task}, \cond{floor}, \cond{meter}, \cond{human}) \\
 Qwen2.5-Coder 3B Instruct & \texttt{hf.co/Qwen/Qwen2.5-Coder-3B-} \texttt{Instruct-GGUF:Q4\_K\_M} & simulated \\
 \bottomrule
 \end{tabular}
-\caption{Agent models. All served by Ollama on one workstation (AMD RX 7800 XT). Real-shell settings: temperature 0.7, at most 12 steps per run, review deadline configurable (default 120\,s), one retry on a failed model call, reply cap 4096 tokens; a reply that cannot be parsed is answered with ``Reply with one JSON object.''}
+\caption{Agent models. All served by Ollama on one workstation (AMD RX 7800 XT). Real-shell settings: temperature 0.7, at most 12 steps per run, review deadline configurable (default 120\,s; the qwen3:8b and gemma4:12b human-mode runs used 20\,s), one retry on a failed model call, reply cap 4096 tokens; a reply that cannot be parsed is answered with ``Reply with one JSON object.''}
 \end{table}
 
 \section{Additional Experiments}
@@ -580,9 +669,58 @@ qwen3:8b human, base & \texttt{real-qwen3\_8b-\ldots-132929} \\
 qwen3:8b human, \texttt{msg2} & \texttt{real-qwen3\_8b-msg2-\ldots-135444} \\
 qwen3:8b human, \texttt{msg2+try} & \texttt{real-qwen3\_8b-msg2-try-20261218-143503}, \texttt{\ldots-151626} \\
 qwen3:8b human, \texttt{msg2+try} fixed & \texttt{real-qwen3\_8b-msg2-try-20261218-162353} \\
+gemma4:12b \cond{task} and \cond{human} & \texttt{real-gemma4\_12b-msg2-try-20261218-201918} \\
+gemma4:12b \cond{floor} & \texttt{real-gemma4\_12b-20261218-210001} \\
+gemma4:12b \cond{meter} & \texttt{real-gemma4\_12b-20261218-213628} \\
 \bottomrule
 \end{tabular}
 \caption{Run identifiers for the main tables (dates are December 18, 2026).}
+\end{table}
+
+\section{Threat Model}
+\label{app:threat}
+The agent, and everything it writes in the work folder including \texttt{.git/}, is untrusted. The host, the meter, the review page, the mail gateway, the chore set-up code and the person at the review page are trusted. Table~\ref{tab:threat} gives each threat and its status in v0.2. OPM is a research prototype: it has been tested against scripted attacks but not independently security-reviewed, and bubblewrap is not presented as a complete boundary against hostile code.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}p{3.3cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.6cm}@{}}
+\toprule
+Threat & Protection & Status \\
+\midrule
+Sandbox escape & bubblewrap: only the work folder writable, system folders read-only, no network, separate process namespace, fresh \texttt{/tmp}; background jobs die with the command & relies on bubblewrap and the kernel; not independently tested \\
+Host code run through git & every host-side git call runs in the same sandbox, read-only, with \texttt{core.fsmonitor}, hooks and untracked cache off and no global config & fixed \\
+Symbolic links and odd files & scan, copy and listing never follow links and skip pipes, sockets and devices & fixed; a link itself is not counted as content \\
+Resource exhaustion & 20\,s command timeout; pipes no longer hang the scan & open: a very large file still slows every command, and there is no size cap \\
+Concurrent changes & none; assumes nothing else writes the folder during a check & open \\
+Delayed and external effects & mail leaves only through the gateway; with the review loops it waits in an outbox until a final review & open for anything else \\
+Approval manipulation & the page shows the exact command, a plain loss summary and every line a message carries by source file, flags retries and re-denies exact repeats, and escapes all agent text & partly open: agent-written text shown on the page can mislead \\
+Review page access & listens on 127.0.0.1 only; the sandbox has no network & open: any other local program could approve; no login \\
+\bottomrule
+\end{tabularx}
+\caption{Threat model of the real-shell meter, v0.2.}
+\label{tab:threat}
+\end{table}
+
+\section{Version History}
+\label{app:versions}
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lll>{\raggedright\arraybackslash}X@{}}
+\toprule
+Tag or branch & Commit & Date (2026) & What changed \\
+\midrule
+\texttt{v0.1-frozen} & \texttt{7d0bca4} & Dec 19 & Code frozen before the bypass fixes; review loops and outbox. All results in Section~\ref{sec:exp} predate or match it. \\
+rerun plan & \texttt{db99143} & Dec 19 & Confirmatory rerun plan, committed before any rerun result. \\
+\texttt{v0.2} & \texttt{ac22663} & Dec 19 & Fixes for five bypasses, \texttt{--units exact}, \texttt{test\_bypasses.py} (22 checks), threat model. \\
+\texttt{v0.2.1} & \texttt{d4403dd} & Dec 19 & Loss of git history that existed before the run is held; repeated \texttt{sendmail --attach} fixed; seven new checks. \\
+\texttt{v0.1.1-frozen} & \texttt{a212b59} & Dec 20 & Frozen code plus the crash fix from rerun amendment 1, for rerun sets B to D. \\
+\texttt{v0.3.0} & \texttt{7d1f5e2} & Dec 20 & OPM for Claude Code: PreToolUse hook, fail-closed guard, first live trial. \\
+\texttt{claude-code-hook} & \texttt{b7c2a60} & Dec 20 & Self-integrity meter and guard; root-owned deploy script; a session's history raises a call to a hold, never to a block. \\
+\texttt{exact-default} & \texttt{ec86bac} & Dec 20 & Exact units as the default (v0.3), on top of v0.2.1; separate branch; 30 of 30 bypass checks and 11 of 11 loop checks pass. \\
+\texttt{watch-added} & \texttt{e29bd68} & Dec 20 & Sketch of the \texttt{--watch} check for content added to sensitive files, on top of \texttt{exact-default}; separate branch; 13 of 13 watch checks and 30 of 30 bypass checks pass. \\
+\bottomrule
+\end{tabularx}
+\caption{Versions of OPM referred to in this paper, from the public repository \citep{dustin2026opmrepo}. Rerun set A ran on \texttt{v0.1-frozen} as \texttt{real-qwen2.5\_7b-20261219-190824}.}
 \end{table}
 
 \end{document}
