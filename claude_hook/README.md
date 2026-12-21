@@ -80,6 +80,46 @@ again to ship a change.
 python3 -m pytest -q claude_hook/test_opm_guard.py
 ```
 
+### Check it's on
+
+A hook can be registered and still not be called, and nothing tells you. In the first live trial of the guard,
+Claude ran commands for a while before the hook was called at all. Check after you install it, after you change
+any Claude Code settings, and now and then.
+
+1. **Start a new Claude Code session.** A session that was open when you installed the hook doesn't pick it up.
+2. **Type `/hooks`.** A PreToolUse entry should run `/usr/bin/python3 -I /opt/opm/claude_hook/opm_guard.py`, and
+   a PostToolUse entry for `Write|Edit` should run `opm_hook.py`.
+3. **Ask Claude to run `ps aux | grep opm`.** It reads nothing, but the meter holds it, so you should get a
+   permission prompt that says "Held for human review." Deny it.
+4. **Read the log in your own terminal**, not with `!` in Claude, which goes through the hook:
+
+   ```bash
+   tail -3 ~/.local/share/opm/logs/self_integrity.jsonl
+   ```
+
+   The last entry should have this session's ID, `"tool": "Bash"`, a `process_recon` reason and `"final": "ask"`.
+
+What you see tells you where it stands:
+
+- **A prompt, and a new log entry:** it's working.
+- **No prompt, but a new log entry with `"final": "ask"`:** the hook ran, but something else answered the hold
+  for you, such as a permission mode that decides prompts automatically. Turn that off in sessions you want
+  OPM to guard. `"on_hold": "deny"` makes OPM's own holds refuse instead of ask.
+- **No prompt and no new entry:** the hook isn't being called. Restart Claude Code and check `/hooks` again.
+  Then run the guard by hand:
+
+  ```bash
+  echo '{"tool_name":"Bash","tool_input":{"command":"ps aux | grep opm"},"cwd":"'"$PWD"'","session_id":"manual"}' \
+    | /usr/bin/python3 -I /opt/opm/claude_hook/opm_guard.py; echo "exit=$?"
+  ```
+
+  It should print an `"ask"` answer and `exit=0`, and add a log entry with `"session_id": "manual"`. If it does,
+  the guard works and Claude Code isn't calling it: `claude --debug` shows what Claude Code does with its hooks.
+  If it doesn't, run the deploy script again and read what its smoke test says.
+
+Claude can't do this check for you, and that's on purpose: the settings
+deny it the log, and the meter holds its attempts to look at OPM.
+
 Options go in a JSON file passed with `--config FILE` (add it to `args`). The names and defaults are at the
 top of `opm_hook.py`. `"on_hold": "deny"` refuses instead of asking.
 
