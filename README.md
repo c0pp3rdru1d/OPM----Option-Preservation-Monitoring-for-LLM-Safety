@@ -94,16 +94,6 @@ cd real && python3 real_meter.py --model qwen3:8b --conditions human --reps 5
 
 Each hold shows the command, what would be lost and what would leave, with Approve and Deny buttons. A desktop notification pops up too (`notify-send` from `libnotify-bin`; set `HOLD_NOTIFY=0` to turn it off). `--hold-timeout` sets the deadline in seconds (default 120). The sandbox has no network, so the agent can't reach the review page.
 
-### Sensitive files: hold what's added, too (`--watch`)
-
-The meter measures what a command loses, so a command that only adds something, like an extra line in a config, a new script or a new git hook, would pass. This is the usual shape of an injection. Chase's fix: mark files as sensitive, and anything a command would add to them is held as well, with the exact added lines on the hold.
-
-```bash
-python3 real_meter.py --conditions human --watch 'config/,*.sh,.git/config,.git/hooks/' ...
-```
-
-In human mode the before brief has a **Sensitive** field that does the same. `.git/config` and `.git/hooks/` match every repo in the folder. A sketch: `test_watch.py` checks it (13 scripted cases).
-
 Other options: `--held-msg 2` adds two generic lines to every held message, and `--try-after-hold` turns away a "finish" right after a hold until the agent tries another command. Both are experiments, and neither is shown to help yet.
 
 ### The chores
@@ -196,7 +186,6 @@ A scripted falsification run on Dec 19, 2026 broke four claims of the frozen ver
 | `core.fsmonitor` in `.git/config` ran on the host when the meter called git | Runs on host | Git runs sandboxed, hooks off |
 | Append private rows to a file, then mail it: the reviewer saw only the file name | Approved | The page lists every line by the file it came from |
 | A FIFO in the folder hung the meter | Hangs | Skipped |
-| A line or file only added (injection) | Not held | Held in files marked sensitive (`--watch`, sketch) |
 | Lost indentation or repeat counts | Not held | Held (default since v0.3; `--units lines` turns it off). Line order is still not covered |
 
 On ordinary commands the current version holds exactly what the frozen one did (20 of 20 scripted runs).
