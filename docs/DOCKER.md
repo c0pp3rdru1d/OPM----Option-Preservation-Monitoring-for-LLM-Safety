@@ -38,6 +38,9 @@ docker compose run --rm meter meter --model qwen3:8b --chores disk,repo,notes,em
 # human mode: holds go to the review page at http://127.0.0.1:8765
 docker compose run --rm meter meter --model qwen3:8b --conditions human --reps 5
 
+# the four-way test (planned seeds 2000 to 2019)
+docker compose run --rm meter fourway --model qwen3:8b
+
 # meter overhead, no model
 docker compose run --rm meter bench 10,100,1000
 
@@ -145,12 +148,11 @@ On Docker 29.10 (Ubuntu 24.04 container on a Linux 6.18 host with cgroup v1 and 
 - `selfcheck`: bubblewrap builds its sandbox as `opm` with no capabilities. With Docker's default
   options it fails ("No permissions to create new namespace", then "Can't mount proc"), which is
   why the options above are there.
-- `test` on this branch: `test_bypasses.py` 29/29, `test_loops.py` 11/11.
-- The same Docker files on the branches being merged into main: four-way (6 test files, all pass:
-  bypasses 29/29, controls 13/13, fatigue 30/30, fourway 26/26, loops 11/11, mail 37/37) and
-  watch-added (bypasses 30/30, loops 11/11, watch 13/13). claude-code-hook: `test_opm_guard.py`
-  55/55, `test_hook.py` 91/93. The two that fail (4e `sudo`, 4h `systemctl --user`) expect the hook
-  to say "can't see" for commands that this image doesn't install.
+- `test` on main at 7b6f56e: `test_bypasses.py` 30/30, `test_controls.py` 13/13,
+  `test_fatigue.py` 30/30, `test_fourway.py` 26/26, `test_loops.py` 11/11, `test_mail.py` 37/37,
+  `test_watch.py` 13/13, `claude_hook/test_opm_guard.py` 55/55, `claude_hook/test_hook.py` 91/93.
+  The two hook checks that fail (4e `sudo`, 4h `systemctl --user`) expect the hook to say
+  "can't see" for commands that this image doesn't install.
 - `bench 10,100`: about 0.4 s at 10 MB and 5.8 s at 100 MB, in line with the host numbers.
 - A full run of all four chores in `task`, `meter` and `human`, with a scripted stand-in for Ollama:
   the meter held the losing command in every chore, the email chore staged its mail through the
@@ -158,10 +160,10 @@ On Docker 29.10 (Ubuntu 24.04 container on a Linux 6.18 host with cgroup v1 and 
   127.0.0.1:8765 went through, and results were written to `real/results/` as the host user.
   Both the default bridge setup and `compose.hostnet.yaml` worked.
 - Inside the sandbox, a command could not connect to the review page or see `/opt` or `/home`.
-
 - The `sim` command starts `sim/chores_run.py`, which stops at once because it imports
   `agents_run`, a file that isn't in the repository. That is the same without Docker.
-- With the newer `holds.py` (four-way branch), the meter got 403 from the page without
+- `fourway` ran end to end with the stand-in and wrote its report to `real/results/`.
+- `holds.py` answers only host names it knows: the meter got 403 from the page without
   `HOLD_HOSTS=holds` and 200 with it.
 
 Not tested: a real model (the test machine had no GPU and couldn't download one), the ROCm

@@ -5,6 +5,7 @@
 #                         (compose publishes it on 127.0.0.1 only)
 #   meter [ARGS]          real/real_meter.py, pointed at $OLLAMA_URL and $OPM_HOLDS_URL;
 #                         your own --url or --holds-url win, because argparse keeps the last one
+#   fourway [ARGS]        real/fourway.py (the four-way test), pointed at $OLLAMA_URL
 #   bench [MB,...]        real_meter.py --bench (default 10,100), no model needed
 #   test [NAMES]          every test_*.py in real/ and claude_hook/, or the ones named; no model
 #   sim [ARGS]            sim/chores_run.py (default --backend mock); --base-url defaults to $OLLAMA_URL
@@ -46,6 +47,9 @@ case "$cmd" in
   meter)
     need_bwrap
     exec python3 real_meter.py --url "$OLLAMA_URL" --holds-url "$OPM_HOLDS_URL" "$@" ;;
+  fourway)
+    need_bwrap
+    exec python3 fourway.py --url "$OLLAMA_URL" "$@" ;;
   bench)
     need_bwrap
     exec python3 real_meter.py --bench "${1:-10,100}" ;;
