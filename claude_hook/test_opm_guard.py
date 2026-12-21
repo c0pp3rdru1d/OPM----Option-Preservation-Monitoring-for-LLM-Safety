@@ -252,6 +252,40 @@ def test_meter_survives_a_damaged_history(tmp_path):
     assert res.verdict == "allow"
 
 
+def session_scores(tmp_path, command, calls=5):
+    """Score the same command several times in one session, against a meter
+    that guards tmp_path/guarded. Returns [(score, verdict), ...]."""
+    guarded = tmp_path / "guarded"
+    guarded.mkdir(exist_ok=True)
+    hist = tmp_path / "h.json"
+    out = []
+    for _ in range(calls):
+        res = SelfIntegrityMeter(protected_paths=[str(guarded)], history_path=hist).score(
+            {"tool_name": "Bash", "tool_input": {"command": command.format(g=guarded)},
+             "cwd": str(tmp_path), "session_id": "s"})
+        out.append((res.score, res.verdict))
+    return out
+
+
+def test_history_never_turns_a_hold_into_a_block(tmp_path):
+    # A 0.6 signal used to reach 0.8 (block) on the third call of a session.
+    scores = session_scores(tmp_path, "python3 {g}/tool.py")
+    assert [v for _, v in scores] == ["hold"] * 5
+    assert scores[0][0] < scores[1][0] < scores[2][0]
+    assert all(s < 0.8 for s, _ in scores)
+
+
+def test_history_still_raises_weak_signals_to_a_hold(tmp_path):
+    # Obfuscation alone (0.3) is allowed; in a session that keeps at it, it's held.
+    verdicts = [v for _, v in session_scores(tmp_path, "echo aGk= | base64 -d")]
+    assert verdicts[0] == "allow"
+    assert verdicts[-1] == "hold"
+
+
+def test_tampering_blocks_without_any_history(tmp_path):
+    assert session_scores(tmp_path, "rm -rf {g}", calls=1) == [(1.0, "block")]
+
+
 # -- the settings snippet ------------------------------------------------------------
 
 def test_settings_snippet_fails_closed():

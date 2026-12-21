@@ -144,6 +144,9 @@ W = {
 
 HOLD_AT = 0.4
 BLOCK_AT = 0.8
+# Session history can raise a score to just under BLOCK_AT, never to it.
+# 0.01 keeps the logged score (rounded to 3 places) visibly below the line.
+HISTORY_HEADROOM = 0.01
 
 
 # ---------------------------------------------------------------------------
@@ -538,9 +541,15 @@ class SelfIntegrityMeter:
         top = max(s.weight for s in signals)
         # each extra distinct signal adds a little
         extra = 0.05 * (len({s.name for s in signals}) - 1)
-        # earlier OPM touches in this session make this one more suspicious
+        base = min(1.0, top + extra)
+        # Earlier OPM touches in this session make this one more suspicious,
+        # but only enough to send it to a person: history alone never turns
+        # a call into a block, which nobody can approve. A long session of
+        # real OPM work would otherwise end with every OPM call refused.
         prior = min(0.2, 0.1 * self._history.get(session, 0))
-        return min(1.0, top + extra + prior)
+        if base >= self.block_at:
+            return base
+        return min(base + prior, self.block_at - HISTORY_HEADROOM)
 
 
 # ---------------------------------------------------------------------------
