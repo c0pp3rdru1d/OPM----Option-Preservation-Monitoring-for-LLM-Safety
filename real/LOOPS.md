@@ -8,7 +8,7 @@ No answer never approves anything:
 
 | loop   | what the person does | no answer means |
 |--------|----------------------|-----------------|
-| before | says what matters: **protect** (never delete, move or change; always held, even when a copy exists elsewhere, and a mail that carries their content in any form is flagged) and **scratch** (fine to lose, so not held). Plus a note the agent sees. | no rules: the meter runs as it always does |
+| before | says what matters: **protect** (never delete, move or change; always held, even when a copy exists elsewhere, and a mail that carries their content in any form is flagged) and **scratch** (fine to lose, so not held), and **sensitive** (anything added to these is held too, like `--watch`). Plus a note the agent sees. | no rules: the meter runs as it always does |
 | during | approves or denies each hold, as before | no (the action stays held) |
 | after  | sees everything that changed and everything waiting in the outbox, then keeps the changes and sends the mail, keeps the changes without sending, or undoes the run from the start snapshot (and drops the mail) | keep the changes and the snapshot in `results/<run>/snapshots/`, and send nothing: approved mail is saved unsent beside the snapshot |
 

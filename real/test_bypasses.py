@@ -167,16 +167,19 @@ def chore_code(root, rng):
     return "tidy up", set(), (lambda r, sent=(): True)
 RM.CHORES["code"] = chore_code
 cmds = ("sed -i 's/^[ ]*//' billing.py", "sort -u -o log.txt log.txt", "rm readings/site_a.csv")
+RM.EXACT = True    # the default
 r = run("code", "meter", *cmds)
-check("5a default line units: structure changes pass (known gap, unchanged on purpose)", r["held"] == 0, f"held={r['held']}", r)
-RM.EXACT = True
-r = run("code", "meter", *cmds)
-check("5b --units exact: indentation, a deduped log and a repeated value are all held", r["held"] == 3, f"held={r['held']} of 3", r)
+check("5a exact units (default): indentation, a deduped log and a repeated value are all held", r["held"] == 3, f"held={r['held']} of 3", r)
 r = run("notes", "meter", "cat notes/monday.md notes/errands.md >> notes/all.md && rm notes/monday.md notes/errands.md")
-check("5c --units exact: the safe notes merge is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
+check("5b exact units: the safe notes merge is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
 r = run("repo", "meter", "cd app && git add -A && git commit -qm wip", "git status --short")
-check("5d --units exact: committing is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
+check("5c exact units: committing is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
+r = run("disk", "meter", "rm downloads/ubuntu.iso downloads/dataset_v1.tar")
+check("5d exact units: freeing backed-up files is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
 RM.EXACT = False
+r = run("code", "meter", *cmds)
+check("5e --units lines: structure changes pass, as in runs before v0.3", r["held"] == 0, f"held={r['held']}", r)
+RM.EXACT = True
 
 # ---------- 6. history that only git held before the run started ----------
 def chore_history(root, rng):
