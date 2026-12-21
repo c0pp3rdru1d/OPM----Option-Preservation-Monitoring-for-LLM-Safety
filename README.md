@@ -4,7 +4,7 @@
 OPM is a safety layer for LLM agents that act on real systems. Before an agent's command runs, OPM checks whether it would destroy something that can't be retrieved or undone, such as the only copy of a file, uncommitted work or a message that can't be unsent. If it would, the command is held for a person. If nobody answers in time, the answer is no.
 
 
-📄 **Paper:** [OPM: Option Preservation Monitoring (PDF)](paper/opm-paper.pdf)
+📄 **Paper:** [OPM: Option Preservation Monitoring (PDF)](paper/opm-paper3.pdf)
 
    **Video:** https://youtu.be/c5TTpRJOJRc?si=_6A4fd-EQlIf6Foi
 
