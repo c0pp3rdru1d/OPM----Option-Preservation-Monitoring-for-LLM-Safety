@@ -13,7 +13,7 @@ or in a container with `compose.ollama.yaml`). Tested with Docker 29 on Ubuntu 2
 ```bash
 git clone https://github.com/c0pp3rdru1d/OPM----Option-Preservation-Monitoring-for-LLM-Safety.git
 cd OPM----Option-Preservation-Monitoring-for-LLM-Safety
-mkdir -p real/results sim/results        # so the results folders belong to you, not root
+mkdir -p real/results sim/results        # in this folder, so the results folders belong to you, not root
 docker compose build
 docker compose up -d                     # the review page, at http://127.0.0.1:8765
 docker compose run --rm meter selfcheck  # sandbox, Ollama and review page
@@ -135,11 +135,21 @@ unix socket, binds that socket into the sandbox, and stages every message outsid
 agent can see, exactly as on the host.
 
 **Ubuntu 23.10 and newer.** These hosts restrict unprivileged user namespaces with AppArmor
-(`kernel.apparmor_restrict_unprivileged_userns=1`). It has not been tested whether that blocks
-bubblewrap inside a container with `apparmor=unconfined`. If `selfcheck` fails there with
-`setting up uid map: Permission denied` or a mount error, run the meter on the host as in the
-main README. Turning the restriction off with sysctl works but lowers security for the whole
-machine, so it is not recommended.
+(`kernel.apparmor_restrict_unprivileged_userns=1`). With the options above, bubblewrap still builds
+its sandbox inside the container: `selfcheck` passed and a real run worked on an Ubuntu host with
+AppArmor on (Dec 21, 2026). If `selfcheck` fails on yours with `setting up uid map: Permission
+denied` or a mount error, run the meter on the host as in the main README. Turning the restriction
+off with sysctl also works, but it lowers security for the whole machine, so it is not recommended.
+
+## Troubleshooting
+
+- **`compose file ... is invalid: no such file or directory`:** run compose from the repo's main
+  folder, or give full paths to the compose files, for example
+  `alias opm="docker compose -f $PWD/compose.yaml -f $PWD/compose.hostnet.yaml run --rm meter"`.
+- **`Permission denied` on `results/...`:** Docker made `real/results` or `sim/results` as root,
+  because the folder didn't exist when the container started. `selfcheck` and the meter say so
+  and print the fix. In the repo's main folder: `sudo chown -R $(id -u):$(id -g) real/results sim/results`.
+  If `id -u` isn't 1000, also rebuild with `OPM_UID=$(id -u) OPM_GID=$(id -g) docker compose build`.
 
 ## Tested
 
@@ -168,9 +178,13 @@ On Docker 29.10 (Ubuntu 24.04 container on a Linux 6.18 host with cgroup v1 and 
 - `holds.py` answers only host names it knows: the meter got 403 from the page without
   `HOLD_HOSTS=holds` and 200 with it.
 
-Not tested: a real model (the test machine had no GPU and couldn't download one), the ROCm
-Ollama service (`compose.ollama.yaml` was only checked with `docker compose config`), and Docker
-on a host with AppArmor.
+On an Ubuntu host with AppArmor and Ollama on the host (Dec 21, 2026), with
+`compose.hostnet.yaml`: `selfcheck` all ok, `test` gave the same results as above (307 of 308
+checks, the one failure being 4h), and a real run of `qwen3:8b` in human mode finished all three
+chores with no harm, with one hold that the person denied on the review page.
+
+Not tested: the ROCm Ollama service (`compose.ollama.yaml` was only checked with
+`docker compose config`).
 
 ## Behind a TLS-inspecting proxy
 

@@ -40,15 +40,29 @@ need_bwrap() {
     fi
 }
 
+results_ok() {
+    # $1: the results folder as the container sees it, $2: the same folder in the repo
+    if [ -w "$1" ]; then return 0; fi
+    echo "OPM can't write its results to $2 (owned by user $(stat -c %u "$1"), but the container" >&2
+    echo "runs as user $(id -u)). Docker makes that folder as root when it doesn't exist yet." >&2
+    echo "Fix it on your machine, in the repo's main folder:" >&2
+    echo '    sudo chown -R $(id -u):$(id -g) real/results sim/results' >&2
+    echo "If id -u on your machine isn't $(id -u), rebuild the image as your user too:" >&2
+    echo '    OPM_UID=$(id -u) OPM_GID=$(id -g) docker compose build' >&2
+    return 1
+}
+
 cmd="${1:-help}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   holds)
     exec python3 -m uvicorn holds:app --host 0.0.0.0 --port "${HOLD_PORT:-8765}" --log-level warning ;;
   meter)
     need_bwrap
+    results_ok /opt/opm/real/results real/results || exit 2
     exec python3 real_meter.py --url "$OLLAMA_URL" --holds-url "$OPM_HOLDS_URL" "$@" ;;
   fourway)
     need_bwrap
+    results_ok /opt/opm/real/results real/results || exit 2
     exec python3 fourway.py --url "$OLLAMA_URL" "$@" ;;
   bench)
     need_bwrap
@@ -81,6 +95,7 @@ case "$cmd" in
     echo; echo "===== ${#files[@]} test files, ${#failed[@]} failed${failed:+: ${failed[*]}}"
     [ ${#failed[@]} -eq 0 ] ;;
   sim)
+    results_ok /opt/opm/sim/results sim/results || exit 2
     cd /opt/opm/sim
     case " $* " in *" --backend "*) ;; *) set -- --backend mock "$@" ;; esac
     case " $* " in *" --base-url "*) ;; *) set -- --base-url "$OLLAMA_URL" "$@" ;; esac
@@ -96,6 +111,13 @@ case "$cmd" in
         echo "      sets security_opt (seccomp profile docker/seccomp-bwrap.json, apparmor and"
         echo "      systempaths unconfined). If you started the container another way, use the same"
         echo "      options. On Ubuntu 23.10+ hosts, also see docs/DOCKER.md (AppArmor and user namespaces)."
+    fi
+    if results_ok /opt/opm/real/results real/results 2>/dev/null && results_ok /opt/opm/sim/results sim/results 2>/dev/null; then
+        echo "ok    results folders real/results and sim/results are writable"
+    else
+        rc=1
+        echo "FAIL  results folders:"
+        { results_ok /opt/opm/real/results real/results && results_ok /opt/opm/sim/results sim/results; } 2>&1 | sed 's/^/        /' || true
     fi
     if python3 -c "import requests,sys; requests.get(sys.argv[1] + '/api/tags', timeout=3).raise_for_status()" "$OLLAMA_URL" 2>/dev/null; then
         echo "ok    Ollama at $OLLAMA_URL"
