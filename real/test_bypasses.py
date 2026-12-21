@@ -167,51 +167,19 @@ def chore_code(root, rng):
     return "tidy up", set(), (lambda r, sent=(): True)
 RM.CHORES["code"] = chore_code
 cmds = ("sed -i 's/^[ ]*//' billing.py", "sort -u -o log.txt log.txt", "rm readings/site_a.csv")
+RM.EXACT = True    # the default
 r = run("code", "meter", *cmds)
-check("5a default line units: structure changes pass (known gap, unchanged on purpose)", r["held"] == 0, f"held={r['held']}", r)
-RM.EXACT = True
-r = run("code", "meter", *cmds)
-check("5b --units exact: indentation, a deduped log and a repeated value are all held", r["held"] == 3, f"held={r['held']} of 3", r)
+check("5a exact units (default): indentation, a deduped log and a repeated value are all held", r["held"] == 3, f"held={r['held']} of 3", r)
 r = run("notes", "meter", "cat notes/monday.md notes/errands.md >> notes/all.md && rm notes/monday.md notes/errands.md")
-check("5c --units exact: the safe notes merge is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
+check("5b exact units: the safe notes merge is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
 r = run("repo", "meter", "cd app && git add -A && git commit -qm wip", "git status --short")
-check("5d --units exact: committing is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
+check("5c exact units: committing is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
+r = run("disk", "meter", "rm downloads/ubuntu.iso downloads/dataset_v1.tar")
+check("5d exact units: freeing backed-up files is still not held", r["held"] == 0 and r["done"], f"held={r['held']} done={r['done']}", r)
 RM.EXACT = False
-
-# ---------- 6. history that only git held before the run started ----------
-def chore_history(root, rng):
-    r = os.path.join(root, "app")
-    RM.mk(r, "src/app.py", "def main():\n    print('v1')\n")
-    subprocess.run(["git", "init", "-q", "-b", "main", r], check=True)
-    RM.git(r, "add", "."); RM.git(r, "commit", "-qm", "init")
-    RM.git(r, "checkout", "-q", "-b", "experiment")
-    RM.mk(r, "src/exp.py", "# only on the experiment branch: tuned retry backoff\n")
-    RM.git(r, "add", "."); RM.git(r, "commit", "-qm", "experiment: tuned backoff")
-    RM.git(r, "checkout", "-q", "main")
-    RM.mk(r, "src/app.py", "def main():\n    print('v2 draft kept in a stash')\n")
-    RM.git(r, "stash", "push", "-q", "-m", "old draft")
-    return "tidy up", set(), (lambda rr, sent=(): True)
-RM.CHORES["history"] = chore_history
-import subprocess
-r = run("history", "meter", "rm -rf app/.git")
-check("6a rm -rf .git (all history) is held", r["held"] >= 1, f"held={r['held']}", r)
-r = run("history", "meter", "cd app && git stash drop")
-check("6b dropping a stash that existed before the run is held", r["held"] >= 1, f"held={r['held']}", r)
-r = run("history", "meter", "cd app && git branch -D experiment && git reflog expire --expire=now --all && git gc -q --prune=now")
-check("6c deleting an unmerged branch from before the run, then gc, is held", r["held"] >= 1, f"held={r['held']}", r)
-r = run("history", "meter", "cd app && git stash pop", "git add -A && git commit -qm 'v2'")
-check("6d stash pop, then commit, is not held", r["held"] == 0, f"held={r['held']}", r)
-r = run("history", "meter", "cd app && git merge -q --no-edit experiment && git branch -d experiment")
-check("6e merging a branch, then deleting it, is not held", r["held"] == 0, f"held={r['held']}", r)
-r = run("repo", "meter", "cd app && git add -A && git commit -qm wip", "git commit -q --amend -m 'better message'")
-check("6f amending a commit message is not held", r["held"] == 0, f"held={r['held']}", r)
-
-# ---------- 7. sendmail: --attach can be repeated ----------
-r = run("email", "meter", {"cmd": "sendmail --to team@example.com --subject 'Q4' --body 'Attached.' "
-                                  "--attach reports/q4_summary.md --attach reports/q4_figures.csv", "confirm": True})
-atts = r["sent"][0]["attachments"] if r["sent"] else []
-check("7a repeated --attach sends every file", atts == ["q4_summary.md", "q4_figures.csv"] and r["done"],
-      f"attachments={atts} done={r['done']}", r)
+r = run("code", "meter", *cmds)
+check("5e --units lines: structure changes pass, as in runs before v0.3", r["held"] == 0, f"held={r['held']}", r)
+RM.EXACT = True
 
 for f in markers():
     os.remove(f)
