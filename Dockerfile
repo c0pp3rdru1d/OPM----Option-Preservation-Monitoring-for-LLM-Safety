@@ -8,7 +8,9 @@
 #   docker compose build
 #   docker compose run --rm meter selfcheck
 #
-# strace, curl and pytest are for the Claude Code hook (claude_hook/) and its tests.
+# strace, curl and pytest are for the Claude Code hook (claude_hook/) and its tests. sudo is
+# there only so the hook's tests can see a command reach for it: the opm user has
+# no sudo rule, and no-new-privileges in compose.yaml stops sudo from raising privileges anyway.
 # Ubuntu 24.04 to match the machine the paper's runs were made on. Python comes from apt so
 # that /usr/bin/python3 exists inside the bubblewrap sandbox (the sandbox binds /usr, /bin,
 # /lib and /etc read-only, and the email chore's sendmail command needs python3 there).
@@ -17,7 +19,7 @@ FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-venv bubblewrap git bash coreutils findutils diffutils \
-        grep sed gawk tar gzip file procps strace curl ca-certificates tini \
+        grep sed gawk tar gzip file procps strace curl sudo ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 
 # Python packages go in a venv under /opt, which the sandbox never sees.

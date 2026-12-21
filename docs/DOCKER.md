@@ -150,9 +150,11 @@ On Docker 29.10 (Ubuntu 24.04 container on a Linux 6.18 host with cgroup v1 and 
   why the options above are there.
 - `test` on main at 7b6f56e: `test_bypasses.py` 30/30, `test_controls.py` 13/13,
   `test_fatigue.py` 30/30, `test_fourway.py` 26/26, `test_loops.py` 11/11, `test_mail.py` 37/37,
-  `test_watch.py` 13/13, `claude_hook/test_opm_guard.py` 55/55, `claude_hook/test_hook.py` 91/93.
-  The two hook checks that fail (4e `sudo`, 4h `systemctl --user`) expect the hook to say
-  "can't see" for commands that this image doesn't install.
+  `test_watch.py` 13/13, `claude_hook/test_opm_guard.py` 55/55, `claude_hook/test_hook.py` 92/93.
+  The one that fails, 4h (`systemctl --user`), needs a desktop session: a container has no user
+  service manager, so `systemctl --user` gives up before it reaches anything, and the hook rightly
+  sees nothing to hold. The check is meant for a desktop. The image includes `sudo` only so check 4e can see a
+  command reach for it; the `opm` user has no sudo rule, and `no-new-privileges` stops it anyway.
 - `bench 10,100`: about 0.4 s at 10 MB and 5.8 s at 100 MB, in line with the host numbers.
 - A full run of all four chores in `task`, `meter` and `human`, with a scripted stand-in for Ollama:
   the meter held the losing command in every chore, the email chore staged its mail through the
