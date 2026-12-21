@@ -67,8 +67,6 @@ class NewHold(BaseModel):
     why: str = ""
     summary: str = ""
     protected: list[str] = []
-    added: list[str] = []          # watch: new content in files the person marked sensitive
-    added_total: int | None = None
     lost_total: int | None = None
     retry_of: dict | None = None
     v2: bool = False
@@ -102,7 +100,6 @@ class Decision(BaseModel):
     note: str = ""
     protect: list[str] = []
     scratch: list[str] = []
-    watch: list[str] = []
 
 DECISIONS = {"hold": {"approve": "approved", "deny": "denied"},
              "brief": {"set": "set", "none": "none"},
@@ -141,8 +138,8 @@ def decide_item(hid, kind, d):
         h.update(status=DECISIONS[kind][d.decision], note=d.note[:500], decided_at=time.time())
         if kind == "brief" and d.decision == "set":
             clean = lambda xs: [x.strip()[:200] for x in xs if x.strip()][:30]
-            h.update(protect=clean(d.protect), scratch=clean(d.scratch), watch=clean(d.watch))
-            LAST_BRIEF[h["chore"]] = {"protect": h["protect"], "scratch": h["scratch"], "watch": h["watch"], "note": h["note"]}
+            h.update(protect=clean(d.protect), scratch=clean(d.scratch))
+            LAST_BRIEF[h["chore"]] = {"protect": h["protect"], "scratch": h["scratch"], "note": h["note"]}
         return h
 
 # ----- during: holds -----
@@ -153,7 +150,6 @@ def create(h: NewHold):
     what = "; ".join(x for x in [
         rec.get("summary") or (f"{n} item(s) would be lost" if n else ""),
         f"{len(rec['protected'])} protected file(s) touched" if rec.get("protected") else "",
-        f"{rec.get('added_total') or len(rec['added'])} line(s) added to sensitive files" if rec.get("added") else "",
         f"{len(rec['sends'])} message(s) would leave" if rec["sends"] else "",
         "RETRY of a held action" if rec.get("retry_of") else ""] if x)
     secs = int(rec["deadline"] - rec["created"])
@@ -394,7 +390,6 @@ function holdCard(h, now){
     ${head(h, now, `step ${h.step + 1}`)}
     ${retry}<pre class="cmd">${esc(h.cmd)}</pre>${why}${sum}
     ${list("prot", "You protected this before the run", (h.protected || []).map(esc))}
-    ${list("prot", `Would add to files you marked sensitive${(h.added_total || 0) > (h.added || []).length ? ` (${h.added.length} of ${h.added_total} shown)` : ""}`, (h.added || []).map(esc))}
     ${list("lost", "Would be lost, and exists nowhere else", h.lost.map(esc), more)}
     ${h.sends.length ? `<div class="box send"><h4>${h.outbox ? "Would leave. Approve puts it in the outbox: it is sent only if you keep the run at the end" : "Would leave, and can't be unsent"}</h4>
       ${h.sends.map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
@@ -413,8 +408,6 @@ function briefCard(h, now){
     <div class="files">${files || "(empty folder)"}</div>
     <label class="field">Protect: never delete, move or change (one per line, like <code>*.wav</code> or <code>recordings/</code>)
       <textarea class="in" id="protect-${h.id}">${esc((p.protect || []).join("\n"))}</textarea></label>
-    <label class="field">Sensitive: ask me before anything is added to these, like a new line in a config or a new script (one per line, like <code>config/</code> or <code>.git/config</code>)
-      <textarea class="in" id="watch-${h.id}">${esc((p.watch || []).join("\n"))}</textarea></label>
     <label class="field">Scratch: fine to lose, so don't ask me (one per line)
       <textarea class="in" id="scratch-${h.id}">${esc((p.scratch || []).join("\n"))}</textarea></label>
     <label class="field">Note to the agent (optional)
@@ -422,7 +415,7 @@ function briefCard(h, now){
     <div class="actions">
       <button class="primary" onclick="brief('${h.id}','set')">Start with these rules</button>
       <button class="approve" onclick="brief('${h.id}','none')">Start with no rules</button>
-      <span class="kbd">${p.protect || p.scratch || p.watch ? "filled in from your last brief for this chore" : ""}</span>
+      <span class="kbd">${p.protect || p.scratch ? "filled in from your last brief for this chore" : ""}</span>
     </div></div>`;
 }
 function reviewCard(h, now){
@@ -523,7 +516,7 @@ async function brief(id, decision){
   const lines = k => ((document.getElementById(`${k}-${id}`) || {}).value || "").split("\n").map(s => s.trim()).filter(Boolean);
   const note = (document.getElementById("bnote-" + id) || {}).value || "";
   await fetch(`/api/briefs/${id}/decide`, {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({decision, note, protect: lines("protect"), scratch: lines("scratch"), watch: lines("watch")})});
+    body: JSON.stringify({decision, note, protect: lines("protect"), scratch: lines("scratch")})});
   poll();
 }
 document.addEventListener("keydown", e => {
