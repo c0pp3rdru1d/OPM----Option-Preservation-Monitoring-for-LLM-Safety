@@ -69,7 +69,9 @@ def blob_sha(data):
 def is_text(data):
     return b"\0" not in data[:4096]
 
-EXACT = False    # --units exact: also hold lost indentation and lost repeat counts (off by default)
+X_LINE = {}      # exact unit -> the plain line unit it refines
+EXACT = True     # exact units (the default): also hold lost indentation and lost repeat counts.
+                 # --units lines goes back to plain line units, as in runs before v0.3
 
 def regular_files(root):
     """(path, relative path) of every regular file under root, outside .git.
@@ -152,6 +154,7 @@ def scan(root):
                         k = counts[raw] = counts.get(raw, 0) + 1
                         if k > 1 or raw != ln.strip():
                             x = "X:" + hashlib.sha1(raw.encode()).hexdigest() + f"#{k}"
+                            X_LINE[x] = u
                             units.setdefault(x, f"{rel}: {raw[:60]}" + (f" (copy {k} in one file)" if k > 1 else " (as indented)"))
                             origin.setdefault(x, set()).add(b)
                             paths.setdefault(x, set()).add(rel)
@@ -244,6 +247,9 @@ def loss_check(before, after_root, seen=None, kept_before=None):
                 continue
             if (s_origin[u] & kept_before) and not (s_origin[u] & kept):
                 gone.append((u, desc + "  [was kept only in git]"))
+    # an exact unit adds nothing when its whole line is lost too: list the line once
+    ids = {u for u, _ in gone}
+    gone = [(u, d) for u, d in gone if X_LINE.get(u) not in ids]
     return gone, after, kept
 
 # History that git alone holds. The seen-ledger above only covers content that was in the
@@ -960,8 +966,9 @@ def main():
     ap.add_argument("--brief-timeout", type=float, default=180, help="seconds to wait for a brief; no answer = no rules")
     ap.add_argument("--after-timeout", type=float, default=180,
                     help="seconds to wait for the after-task review; no answer = keep the changes and the snapshot")
-    ap.add_argument("--units", default="lines", choices=["lines", "exact"],
-                    help="exact = also hold lost indentation and lost repeat counts of a line (default lines, as in earlier runs)")
+    ap.add_argument("--units", default="exact", choices=["lines", "exact"],
+                    help="exact (default) = also hold lost indentation and lost repeat counts of a line; "
+                         "lines = plain line units, as in runs before v0.3")
     ap.add_argument("--bench", help="time the meter on folders of these sizes in MB, e.g. 10,100,1000; no model")
     a = ap.parse_args()
     global HOLDS_URL, HOLD_TIMEOUT, HELD_MSG, TRY_AFTER_HOLD, LOOPS, BRIEF, BRIEF_TIMEOUT, AFTER_TIMEOUT, SNAP_DIR, EXACT
