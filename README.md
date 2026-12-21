@@ -60,6 +60,8 @@ pip install -r requirements.txt
 ollama pull qwen3:8b
 ```
 
+Prefer Docker? See [docs/DOCKER.md](docs/DOCKER.md): `docker compose up -d` starts the review page, and `docker compose run --rm meter test` runs every test.
+
 Run the real-shell chores with and without the meter:
 
 ```bash
