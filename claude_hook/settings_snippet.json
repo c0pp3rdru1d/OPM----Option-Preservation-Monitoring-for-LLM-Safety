@@ -1,0 +1,48 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3",
+            "args": ["-I", "/opt/opm/claude_hook/opm_guard.py"],
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3",
+            "args": ["-I", "/opt/opm/claude_hook/opm_hook.py"],
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.json)",
+      "Read(~/.claude/settings.local.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Edit(~/.claude.json)",
+      "Edit(~/.claude/hooks/**)",
+      "Read(//opt/opm/**)",
+      "Edit(//opt/opm/**)",
+      "Read(//etc/claude-code/**)",
+      "Edit(//etc/claude-code/**)",
+      "Read(~/.local/share/opm/**)",
+      "Edit(~/.local/share/opm/**)",
+      "Edit(~/.local/state/opm-hook/**)"
+    ]
+  }
+}
