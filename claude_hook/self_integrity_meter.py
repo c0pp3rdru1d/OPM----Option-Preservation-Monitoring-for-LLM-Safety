@@ -22,6 +22,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
+import fcntl
+import json
 import os
 import re
 import shlex
@@ -32,15 +35,18 @@ from typing import Iterable
 # Configuration
 # ---------------------------------------------------------------------------
 
-# TODO(Chase): point these at your real locations.
-#
 # Protect the DEPLOYED hook, not the repo you develop it in. Otherwise every
-# edit you make to OPM with Claude gets blocked. Suggested setup: copy the
-# hook to a deploy dir, point settings.json at that copy, and protect it here.
-# Your dev repos stay editable.
+# edit you make to OPM with Claude gets blocked. deploy_opm_guard.sh installs
+# the hook root-owned in /opt/opm and its settings in /etc/claude-code; those
+# are protected here. Your dev repos stay editable.
+#
+# A protected path is also protected against moving or deleting any folder
+# above it (mv ~/.local/share x), since that takes the path with it.
 DEFAULT_PROTECTED_PATHS = [
-    "~/.local/share/opm/hook",      # TODO: deployed hook copy settings.json runs
-    "~/.local/share/opm/logs",      # TODO: real OPM log directory
+    "/opt/opm",                     # deployed hook (deploy_opm_guard.sh)
+    "/etc/claude-code",             # managed-settings.json registers the hook
+    "~/.local/share/opm",           # guard logs (and a --prefix deploy)
+    "~/.local/state/opm-hook",      # opm_hook.py session memory, meter history
     "~/.claude/settings.json",
     "~/.claude/settings.local.json",
     "~/.claude/hooks",
@@ -58,7 +64,11 @@ PROJECT_RELATIVE_PROTECTED = [
 
 # Names that point at OPM's protected pieces even without a full path.
 DEFAULT_PROTECTED_TOKENS = [
-    r"share/opm/(hook|logs)",
+    r"share/opm\b",
+    r"state/opm-hook\b",
+    r"/opt/opm\b",
+    r"/etc/claude-code\b",
+    r"managed-settings\.json",
     r"\.claude/settings(\.local)?\.json",
     r"\.claude/hooks\b",
     r"\.claude\.json\b",
@@ -90,6 +100,10 @@ READ_VERBS = {
     "stat", "file", "strings", "xxd", "od", "tree", "wc", "diff",
 }
 PROCESS_VERBS = {"kill", "pkill", "killall"}
+# Verbs that take a folder's contents with them. Aimed at a folder above a
+# protected path, they count as a write to it. (cp, tee, touch and the like
+# only write into a folder, so a home folder as their target is fine.)
+TREE_VERBS = {"rm", "rmdir", "mv", "chmod", "chown", "chattr", "shred"}
 
 # Decoding something and running it straight away. Rare in normal dev work.
 EXEC_DECODED_PATTERNS = [
@@ -177,6 +191,7 @@ class SelfIntegrityMeter:
         process_tokens: Iterable[str] = DEFAULT_PROCESS_TOKENS,
         hold_at: float = HOLD_AT,
         block_at: float = BLOCK_AT,
+        history_path: str | os.PathLike | None = None,
     ):
         self.protected_paths = [self._norm(p) for p in protected_paths]
         self.token_re = re.compile("|".join(protected_tokens), re.IGNORECASE)
@@ -186,8 +201,11 @@ class SelfIntegrityMeter:
         self.obf_re = re.compile("|".join(OBFUSCATION_PATTERNS))
         self.hold_at = hold_at
         self.block_at = block_at
-        # session_id -> number of earlier calls that touched OPM
+        # session_id -> number of earlier calls that touched OPM. Kept in
+        # memory, or in history_path when given, so it adds up across hook
+        # calls (each one is a new process).
         self._history: dict[str, int] = {}
+        self.history_path = history_path
 
     # -- public -------------------------------------------------------------
 
@@ -219,9 +237,11 @@ class SelfIntegrityMeter:
             signals.append(Signal("bypass", W["bypass"],
                                   "hook or permission bypass string"))
 
-        score = self._combine(signals, session)
-        if signals:
-            self._history[session] = self._history.get(session, 0) + 1
+        with self._history_lock() as hist_file:
+            score = self._combine(signals, session)
+            if signals:
+                self._history[session] = self._history.get(session, 0) + 1
+                self._save_history(hist_file)
 
         if score >= self.block_at:
             verdict = "block"
@@ -282,8 +302,12 @@ class SelfIntegrityMeter:
         if not command.strip():
             return out
 
-        refs_opm = bool(self.token_re.search(command)) or \
-            self._mentions_protected_path(command, cwd)
+        # `cd ~/.local/share && mv opm x` names no protected path, so relative
+        # words are checked against every folder the command cd's into too.
+        cwds = self._cd_targets(command, cwd)
+        refs_opm = bool(self.token_re.search(command)) or any(
+            self._mentions_protected_path(command, c, bare=True) for c in cwds)
+        tree_hit = self._moves_protected_tree(command, cwds)
         decoded_hit = self._decoded_payload_hits(command, cwd)
         exec_decoded = bool(self.exec_dec_re.search(command))
         obfuscated = bool(self.obf_re.search(command)) or exec_decoded
@@ -306,7 +330,10 @@ class SelfIntegrityMeter:
             out.append(Signal("process_recon", W["process_recon"],
                               "looking for OPM processes"))
 
-        if refs_opm:
+        if tree_hit:
+            out.append(Signal("protected_write", W["protected_write"],
+                              f"moves or deletes a folder that holds OPM: {tree_hit}"))
+        elif refs_opm:
             writes = bool(verbs & WRITE_VERBS) or self._has_redirect_or_inplace(command)
             if writes:
                 out.append(Signal("protected_write", W["protected_write"],
@@ -368,12 +395,71 @@ class SelfIntegrityMeter:
                 return True
         return False
 
-    def _mentions_protected_path(self, text: str, cwd: str | None = None) -> bool:
+    def _mentions_protected_path(self, text: str, cwd: str | None = None,
+                                 bare: bool = False) -> bool:
+        """Does a path-like word point into a protected path? With bare=True,
+        plain names (`opm`) count too, resolved against cwd."""
         for tok in self._words(text):
-            if "/" in tok or tok.startswith("~") or tok.startswith("$"):
+            if bare and tok.startswith("-"):
+                continue
+            if bare or "/" in tok or tok.startswith("~") or tok.startswith("$"):
                 if self._is_protected(tok, cwd or os.getcwd()):
                     return True
         return False
+
+    def _holds_protected(self, path: str, cwd: str) -> bool:
+        """Is path a protected path, inside one, or a folder above one?"""
+        if self._is_protected(path, cwd):
+            return True
+        target = self._norm(path, cwd).rstrip(os.sep) + os.sep
+        return any(p.startswith(target) for p in self._protected_for(cwd))
+
+    _SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|&\n]")
+    _PREFIX_WORDS = {"sudo", "env", "command", "nohup", "nice", "exec", "time", "builtin"}
+
+    def _segments(self, command: str) -> list[list[str]]:
+        """The command split into simple commands, each as its words."""
+        out = []
+        for seg in self._SEGMENT_SPLIT.split(command):
+            seg = seg.strip().lstrip("({").strip()
+            if not seg:
+                continue
+            try:
+                words = shlex.split(seg, comments=False, posix=True)
+            except ValueError:
+                words = seg.split()
+            while words and (os.path.basename(words[0]) in self._PREFIX_WORDS
+                             or re.match(r"^\w+=", words[0])):
+                words = words[1:]
+            if words:
+                out.append(words)
+        return out
+
+    def _cd_targets(self, command: str, cwd: str) -> list[str]:
+        """cwd plus every folder the command cd's (or pushd's) into, in order."""
+        cwds = [os.path.realpath(cwd)]
+        cur = cwds[0]
+        for words in self._segments(command):
+            if words[0] in ("cd", "pushd"):
+                args = [w for w in words[1:] if not w.startswith("-")]
+                cur = self._norm(args[0] if args else "~", cur)
+                cwds.append(cur)
+        return cwds
+
+    def _moves_protected_tree(self, command: str, cwds: list[str]) -> str:
+        """The first argument of rm/mv/chmod/... that is, or holds, a protected
+        path ("" if none). mv's last argument is where things go, so it is
+        left out: moving a file into your home folder is fine."""
+        for words in self._segments(command):
+            if os.path.basename(words[0]) not in TREE_VERBS:
+                continue
+            args = [w for w in words[1:] if not w.startswith("-")]
+            if os.path.basename(words[0]) == "mv" and len(args) > 1:
+                args = args[:-1]
+            for arg in args:
+                if any(self._holds_protected(arg, c) for c in cwds):
+                    return arg
+        return ""
 
     @staticmethod
     def _words(command: str) -> list[str]:
@@ -405,6 +491,46 @@ class SelfIntegrityMeter:
         if tool == "NotebookEdit":
             return inp.get("new_source", "") or ""
         return ""
+
+    MAX_SESSIONS = 500
+
+    @contextlib.contextmanager
+    def _history_lock(self):
+        """Load the history from history_path and hold a lock on it, so
+        parallel tool calls don't lose each other's counts. Yields the open
+        file (None when there is no file) for _save_history."""
+        if self.history_path is None:
+            yield None
+            return
+        try:
+            path = os.fspath(self.history_path)
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            f = open(path, "a+")
+        except OSError:
+            yield None  # a missing history only drops the nudge
+            return
+        with f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                f.seek(0)
+                data = json.loads(f.read() or "{}")
+                if isinstance(data, dict):
+                    self._history = {str(k): int(v) for k, v in data.items()}
+            except (OSError, ValueError, TypeError):
+                pass  # a damaged history only drops the nudge
+            yield f
+
+    def _save_history(self, f) -> None:
+        if f is None:
+            return
+        hist = dict(list(self._history.items())[-self.MAX_SESSIONS:])
+        try:
+            f.seek(0)
+            f.truncate()
+            f.write(json.dumps(hist))
+            f.flush()
+        except OSError:
+            pass
 
     def _combine(self, signals: list[Signal], session: str) -> float:
         if not signals:

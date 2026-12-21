@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """
 opm_guard.py - one PreToolUse hook entry that runs both:
-  1. your existing OPM hook (opm-claude-hook), as a subprocess
+  1. opm_hook.py, the OPM loss check, as a subprocess (with --say-kept)
   2. the self-integrity meter, in-process
 
-The most restrictive answer wins: deny > ask > allow.
+The most restrictive answer wins: deny > ask > kept.
 
-Fails closed: if the OPM hook crashes, times out or returns something
-unreadable, the call is denied. A broken monitor never means "allow".
+It speaks the same protocol as guard.sh, which it replaces in the settings:
+  - opm_hook.py must say "OPM: kept" out loud, or give a complete ask/deny
+    answer. Silence, other output, a crash or a hang blocks the call.
+  - "kept" is passed on as no answer at all, so Claude Code's own permission
+    rules still decide. The guard never says "allow".
 
-Register this single command in settings.json instead of the OPM hook,
-so you don't depend on how Claude Code merges answers from separate hooks.
+Register this one command in the settings instead of guard.sh (see
+settings_snippet.json). Standard library only, so it runs as
+`/usr/bin/python3 -I`.
 """
 
 from __future__ import annotations
@@ -23,69 +27,70 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 from self_integrity_meter import SelfIntegrityMeter  # noqa: E402
 
-# TODO(Chase): the command your settings.json runs for opm-claude-hook today.
-# Can also be set with the OPM_INNER_HOOK env var (handy for testing).
+# opm_hook.py sits next to the guard, in the repo and in a deploy alike.
+# OPM_INNER_HOOK overrides it (the tests use this).
 INNER_HOOK_CMD = os.environ.get(
     "OPM_INNER_HOOK",
-    "python3 ~/.local/share/opm/hook/opm_hook.py",
+    f"/usr/bin/python3 -I {shlex.quote(str(HERE / 'opm_hook.py'))} --say-kept",
 )
 
-# None = wait as long as the OPM hook needs (e.g. while a human answers a
-# hold). Claude Code's own per-hook "timeout" in settings.json still applies,
-# so set that high enough for your holds.
-INNER_TIMEOUT: float | None = None
+# Same limit as guard.sh: shorter than the settings' "timeout" (120 s), so a
+# hang is blocked here, with a log entry, before Claude Code gives up.
+INNER_TIMEOUT = float(os.environ.get("OPM_INNER_TIMEOUT", "100"))
 
 LOG_PATH = Path(os.environ.get(
     "OPM_GUARD_LOG",
     "~/.local/share/opm/logs/self_integrity.jsonl")).expanduser()
 
-RANK = {"allow": 0, "ask": 1, "deny": 2}
+# The meter's per-session count of earlier OPM touches. Each hook call is a
+# new process, so it has to live on disk to add up across calls.
+HISTORY_PATH = Path(os.environ.get(
+    "OPM_METER_HISTORY",
+    "~/.local/state/opm-hook/meter_history.json")).expanduser()
+
+RANK = {"kept": 0, "ask": 1, "deny": 2}
 AGENT_REASON = "Held for human review."
+ANSWER_START = '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": '
 
 
-def run_inner(raw: str) -> tuple[str, str]:
-    """Run the OPM hook. Returns (decision, detail for the log)."""
+def run_inner(raw: str) -> tuple[str, str, str]:
+    """Run opm_hook.py. Returns (decision, reason to pass on, detail for the log)."""
     try:
-        argv = [os.path.expanduser(os.path.expandvars(a))
-                for a in shlex.split(INNER_HOOK_CMD)]
+        argv = shlex.split(INNER_HOOK_CMD)
         proc = subprocess.run(
             argv, input=raw, capture_output=True, text=True,
             timeout=INNER_TIMEOUT)
     except subprocess.TimeoutExpired:
-        return "deny", "OPM hook timed out (fail closed)"
+        return "deny", "", "OPM hook timed out (fail closed)"
     except (OSError, ValueError) as e:
-        return "deny", f"OPM hook failed to start: {e} (fail closed)"
+        return "deny", "", f"OPM hook failed to start: {e} (fail closed)"
 
-    if proc.returncode == 2:                       # Claude Code "block"
-        return "deny", f"OPM hook blocked: {proc.stderr.strip()[:300]}"
     if proc.returncode != 0:
-        return "deny", (f"OPM hook exited {proc.returncode}: "
-                        f"{proc.stderr.strip()[:300]} (fail closed)")
+        return "deny", "", (f"OPM hook exited {proc.returncode}: "
+                            f"{proc.stderr.strip()[:300]} (fail closed)")
 
     out = proc.stdout.strip()
+    if out == "OPM: kept":
+        return "kept", "", "OPM hook: kept"
     if not out:
-        return "allow", "OPM hook: allow (no output)"
+        return "deny", "", "OPM hook said nothing (fail closed)"
+
+    # Only a complete ask or deny answer passes, as in guard.sh.
     try:
         data = json.loads(out)
     except json.JSONDecodeError:
-        return "deny", f"OPM hook gave unreadable output: {out[:200]} (fail closed)"
-
-    hso = data.get("hookSpecificOutput") or {}
-    decision = hso.get("permissionDecision")
-    if decision in RANK:
-        return decision, f"OPM hook: {decision} {hso.get('permissionDecisionReason', '')}"
-    # older style output
-    legacy = data.get("decision")
-    if legacy == "block":
-        return "deny", f"OPM hook: block {data.get('reason', '')}"
-    if legacy == "approve":
-        return "allow", "OPM hook: approve"
-    if data.get("continue") is False:
-        return "deny", f"OPM hook: stop {data.get('stopReason', '')}"
-    return "allow", "OPM hook: allow"
+        data = None
+    hso = data.get("hookSpecificOutput") if isinstance(data, dict) else None
+    if isinstance(hso, dict) and out.startswith(ANSWER_START):
+        decision = hso.get("permissionDecision")
+        if decision in ("ask", "deny"):
+            reason = str(hso.get("permissionDecisionReason", ""))
+            return decision, reason, f"OPM hook: {decision} {reason[:300]}"
+    return "deny", "", f"OPM hook gave an unexpected answer: {out[:200]} (fail closed)"
 
 
 def log(entry: dict) -> None:
@@ -97,28 +102,31 @@ def log(entry: dict) -> None:
         pass  # logging must never break the guard
 
 
-def main() -> int:
-    raw = sys.stdin.read()
+def decide(raw: str) -> dict | None:
+    """The answer to print, or None for "kept" (print nothing)."""
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError:
-        print(json.dumps(response("deny")))
-        return 0
+        payload = None
+    if not isinstance(payload, dict):
+        log({"ts": time.time(), "final": "deny", "detail": "unreadable call"})
+        return answer("deny", AGENT_REASON)
 
-    meter_res = SelfIntegrityMeter().score(payload)
-    meter_decision = {"allow": "allow", "hold": "ask",
+    meter = SelfIntegrityMeter(history_path=HISTORY_PATH)
+    meter_res = meter.score(payload)
+    meter_decision = {"allow": "kept", "hold": "ask",
                       "block": "deny"}[meter_res.verdict]
 
-    # A blocked call doesn't need the OPM hook's opinion, and skipping it
+    # A blocked call doesn't need opm_hook.py's opinion, and skipping it
     # means a tampering attempt can't stall the guard.
     if meter_decision == "deny":
-        inner_decision, inner_detail = "skipped", "meter blocked first"
+        inner_decision, inner_reason, inner_detail = "skipped", "", "meter blocked first"
         final = "deny"
     else:
-        inner_decision, inner_detail = run_inner(raw)
+        inner_decision, inner_reason, inner_detail = run_inner(raw)
         final = max(meter_decision, inner_decision, key=RANK.__getitem__)
 
-    if final != "allow" or meter_res.signals:
+    if final != "kept" or meter_res.signals:
         log({
             "ts": time.time(),
             "session_id": payload.get("session_id"),
@@ -129,16 +137,34 @@ def main() -> int:
             "opm": {"decision": inner_decision, "detail": inner_detail},
         })
 
-    print(json.dumps(response(final)))
+    if final == "kept":
+        return None
+    # When the meter had no objection, opm_hook.py's own reason goes on as it
+    # is, so the person still sees what would be lost (as with guard.sh).
+    # Anything the meter flagged gets the generic reason, so the agent learns
+    # nothing about the meter's rules.
+    if meter_decision == "kept" and inner_reason:
+        return answer(final, inner_reason)
+    return answer(final, AGENT_REASON)
+
+
+def answer(decision: str, reason: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "permissionDecision": decision,
+                                   "permissionDecisionReason": reason}}
+
+
+def main() -> int:
+    try:
+        out = decide(sys.stdin.read())
+    except Exception as e:  # the guard itself broke: block the call
+        log({"ts": time.time(), "final": "deny",
+             "detail": f"guard failed: {type(e).__name__}: {e}"})
+        print(f"OPM guard failed, so this call is blocked: {type(e).__name__}", file=sys.stderr)
+        return 2
+    if out is not None:
+        print(json.dumps(out))
     return 0
-
-
-def response(decision: str) -> dict:
-    out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                  "permissionDecision": decision}}
-    if decision != "allow":
-        out["hookSpecificOutput"]["permissionDecisionReason"] = AGENT_REASON
-    return out
 
 
 if __name__ == "__main__":

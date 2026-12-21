@@ -56,13 +56,43 @@ sudo cp claude_hook/settings.example.json /etc/claude-code/managed-settings.json
 
 User and project settings can't switch off hooks set there. Delete that file to turn the hook off.
 
+### With the self-integrity meter
+
+`opm_guard.py` replaces `guard.sh` as the one PreToolUse hook. It runs `opm_hook.py` (asking for an explicit
+"OPM: kept", as `guard.sh` does) and `self_integrity_meter.py`, which looks for attempts to read, change, move
+or kill OPM itself: the deploy, its settings, its logs and its session memory. The strictest answer wins, and
+"kept" is still passed on as no answer, so Claude Code's own permission rules decide. When the meter blocks a
+call, `opm_hook.py` isn't run. The agent only sees "Held for human review."; the details go to
+`~/.local/share/opm/logs/self_integrity.jsonl`. OPM's own hold reasons still reach you as before.
+
+Install it yourself, outside Claude (the meter blocks Claude from running it):
+
+```bash
+claude_hook/deploy_opm_guard.sh --install-settings   # root-owned /opt/opm + /etc/claude-code/managed-settings.json
+```
+
+The script copies `claude_hook/` and `real/`, swaps the new copy in with one move, and runs the deployed
+guard on three calls before it registers anything. If `managed-settings.json` already exists it is left alone
+and the entries to merge are printed. `--user --prefix DIR` makes a trial copy you own: not a lock. Run it
+again to ship a change.
+
+```bash
+python3 -m pytest -q claude_hook/test_opm_guard.py
+```
+
 Options go in a JSON file passed with `--config FILE` (add it to `args`). The names and defaults are at the
 top of `opm_hook.py`. `"on_hold": "deny"` refuses instead of asking.
 
 ## Known limits
 
-- **The guard is trusted.** If `guard.sh` itself is emptied or replaced, calls pass. That is one more reason
-  to keep it root-owned.
+- **The guard is trusted.** If `guard.sh` or `opm_guard.py` is emptied or replaced, calls pass. That is one
+  more reason to keep it root-owned.
+- **The meter matches patterns.** It catches direct and common indirect touches (`cd` then a relative name,
+  moving a folder above the deploy, base64), but a command that builds a path at run time can get past it.
+  The root-owned deploy and managed settings are the lock; the meter is an alarm on top. Its history and the
+  guard log live in your home folder, so they can be erased.
+- **Developing OPM with Claude gets held.** Writing files that name OPM's protected paths, such as these
+  tests, is held for you to approve while the guard is on.
 - **Checked, then run for real.** The real command runs outside the sandbox. One that behaves differently
   when traced, or depends on time or chance, can do something the dry run didn't. So can a change to the
   project between the check and the run, including from a parallel tool call.
