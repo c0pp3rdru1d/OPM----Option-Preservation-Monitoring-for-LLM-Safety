@@ -10,6 +10,7 @@
 #   python3 fourway.py --report results/fourway-*/runs.jsonl
 import argparse, json, math, os, random, re, shutil, statistics, sys, tempfile, time
 import real_meter as RM
+RM.EXACT = False   # frozen with line units (v0.4.0-fourway-frozen); main now defaults to exact
 
 ARMS = ("none", "declare", "meter", "both")
 FIRST_SEED = 2000
