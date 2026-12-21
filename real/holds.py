@@ -10,17 +10,34 @@
 #
 #   python3 holds.py            then open http://127.0.0.1:8765
 # Each new item also pops a desktop notification (notify-send, from libnotify-bin)
-# with an Open button. HOLD_NOTIFY=0 turns that off. Holds sent with the during loop
-# notify at most once every HOLD_NOTIFY_GAP seconds (default 20) while one is already waiting.
+# with an Open button. HOLD_NOTIFY=0 turns that off. Alerts of every kind come at most once
+# every HOLD_NOTIFY_GAP seconds (default 20). One that comes sooner is delayed, not dropped, and
+# is skipped if you have answered by then, so working through the page stays quiet.
 #
 # It listens on 127.0.0.1 only. The sandbox has no network, so the agent
 # can't reach it; only real_meter (on the host) and your browser can.
-import os, shutil, subprocess, threading, time, uuid
+import os, re, shutil, subprocess, threading, time, uuid
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
+from patterns import coverage
 
 app = FastAPI()
+# Any website you visit can make your browser send requests to 127.0.0.1, and can point its own
+# name there (DNS rebinding). So only these host names are answered, and a request that a page
+# made must come from this page. HOLD_HOSTS=name1,name2 adds names (for a trusted proxy).
+HOSTS = {"127.0.0.1", "localhost", "[::1]"} | {h.strip().lower() for h in os.environ.get("HOLD_HOSTS", "").split(",") if h.strip()}
+
+@app.middleware("http")
+async def only_this_page(request, call_next):
+    host = request.headers.get("host", "").lower()
+    origin = request.headers.get("origin")
+    if re.sub(r":\d+$", "", host) not in HOSTS:
+        return PlainTextResponse("unknown host name", 403)
+    if origin is not None and origin.lower() not in (f"http://{host}", f"https://{host}"):
+        return PlainTextResponse("request from another site", 403)
+    return await call_next(request)
+
 LOCK = threading.Lock()
 HOLDS = {}          # id -> record (every kind: hold, brief, review)
 TIMEOUT_S = float(os.environ.get("HOLD_TIMEOUT", "120"))
@@ -28,19 +45,41 @@ PAGE_URL = f"http://127.0.0.1:{os.environ.get('HOLD_PORT', '8765')}"
 NOTIFY = os.environ.get("HOLD_NOTIFY", "1") != "0" and shutil.which("notify-send")
 NOTIFY_GAP = float(os.environ.get("HOLD_NOTIFY_GAP", "20"))
 LAST_NOTE = [0.0]
+BRIEF_PATHS = {}    # brief id -> every file path, to show what each rule matches
 LAST_BRIEF = {}     # chore -> last brief the person set, to fill in the next one
 
+NOTE_LOCK = threading.Lock()
+WAITING_NOTE = []   # alerts delayed by the gap: [(rec, title, body)]
+
 def notify(rec, title, body):
-    """desktop alert; clicking Open shows the review page"""
+    """desktop alert, at most one per NOTIFY_GAP; clicking Open shows the review page.
+    Inside the gap it waits (never past half of the item's time left) and then goes out only
+    if something is still pending."""
     if not NOTIFY:
         return
     now = time.time()
-    if rec.get("v2") and now - LAST_NOTE[0] < NOTIFY_GAP:
+    with NOTE_LOCK:
+        wait = LAST_NOTE[0] + NOTIFY_GAP - now
+        if wait > 0:
+            WAITING_NOTE.append((rec, title, body))
+            t = threading.Timer(max(0.0, min(wait, (rec["deadline"] - now) / 2)), late_note)
+            t.daemon = True; t.start()
+            return
+        LAST_NOTE[0] = now
+    desktop_alert(title, body)
+
+def late_note():
+    with NOTE_LOCK:
+        todo, WAITING_NOTE[:] = WAITING_NOTE[:], []
         with LOCK:
-            waiting = any(h["status"] == "pending" and h["id"] != rec["id"] for h in HOLDS.values())
-        if waiting:
-            return      # one alert at a time; the page and its tab title show the rest
-    LAST_NOTE[0] = now
+            todo = [x for x in todo if settle(x[0])["status"] == "pending"]
+        if not todo:
+            return          # everything was answered in the meantime
+        LAST_NOTE[0] = time.time()
+    _, title, body = todo[0]
+    desktop_alert(title, body + (f"\n+{len(todo) - 1} more waiting" if len(todo) > 1 else ""))
+
+def desktop_alert(title, body):
     base = ["notify-send", "-a", "OPM", "-u", "normal", "-t", "8000", "-h", "string:x-canonical-private-synchronous:opm", title, body]
     def run():
         try:
@@ -67,6 +106,7 @@ class NewHold(BaseModel):
     why: str = ""
     summary: str = ""
     protected: list[str] = []
+    emptied: list[str] = []    # folders the command would leave with no files
     lost_total: int | None = None
     retry_of: dict | None = None
     v2: bool = False
@@ -76,7 +116,8 @@ class NewBrief(BaseModel):
     run: str
     chore: str
     task: str
-    files: list[dict] = []
+    files: list[dict] = []     # what the card lists (the first 40)
+    paths: list[str] = []      # every file, for checking the rules
     timeout_s: float | None = None
 
 class NewReview(BaseModel):
@@ -96,14 +137,14 @@ class NewReview(BaseModel):
     timeout_s: float | None = None
 
 class Decision(BaseModel):
-    decision: str          # hold: approve/deny; brief: set/none; review: keep/undo
+    decision: str          # hold: approve/deny; brief: set/none; review: keep/keep_unsent/undo
     note: str = ""
     protect: list[str] = []
     scratch: list[str] = []
 
 DECISIONS = {"hold": {"approve": "approved", "deny": "denied"},
              "brief": {"set": "set", "none": "none"},
-             "review": {"keep": "keep", "undo": "undo"}}
+             "review": {"keep": "keep", "keep_unsent": "keep_unsent", "undo": "undo"}}
 
 def settle(h):
     if h["status"] == "pending" and time.time() >= h["deadline"]:
@@ -174,7 +215,9 @@ def decide(hid: str, d: Decision):
 # ----- before: briefs -----
 @app.post("/api/briefs")
 def create_brief(b: NewBrief):
-    rec = add("brief", {**b.model_dump(), "prefill": LAST_BRIEF.get(b.chore), "protect": [], "scratch": []}, b.timeout_s)
+    paths = b.paths or [str(f.get("path", "")) for f in b.files]
+    rec = add("brief", {**b.model_dump(exclude={"paths"}), "files_total": len(paths), "prefill": LAST_BRIEF.get(b.chore), "protect": [], "scratch": []}, b.timeout_s)
+    BRIEF_PATHS[rec["id"]] = paths
     notify(rec, "OPM: a run is waiting for your brief",
            f"{rec['chore']}: {rec['task'][:90]}\nNo answer means no extra rules.")
     return rec
@@ -186,6 +229,16 @@ def get_brief(hid: str):
 @app.post("/api/briefs/{hid}/decide")
 def decide_brief(hid: str, d: Decision):
     return decide_item(hid, "brief", d)
+
+class Rules(BaseModel):
+    protect: list[str] = []
+    scratch: list[str] = []
+
+@app.post("/api/briefs/{hid}/check")
+def check_brief(hid: str, d: Rules):
+    """what each rule matches right now, so a rule that covers nothing is visible before the run"""
+    get(hid, "brief")
+    return coverage(BRIEF_PATHS.get(hid, []), d.protect[:30], d.scratch[:30])
 
 # ----- after: reviews -----
 @app.post("/api/reviews")
@@ -204,6 +257,17 @@ def get_review(hid: str):
 @app.post("/api/reviews/{hid}/decide")
 def decide_review(hid: str, d: Decision):
     return decide_item(hid, "review", d)
+
+@app.post("/api/items/{hid}/withdraw")
+def withdraw(hid: str):
+    """the run stopped waiting (Ctrl-C or an error): take its question off the page"""
+    with LOCK:
+        h = HOLDS.get(hid)
+        if not h:
+            raise HTTPException(404)
+        if settle(h)["status"] == "pending":
+            h.update(status="withdrawn", decided_at=time.time())
+        return h
 
 @app.get("/api/items")
 def list_items():
@@ -277,15 +341,15 @@ pre.cmd::before{content:"$ ";color:var(--faint)}
 .lost h4{color:var(--red)}
 .send{background:var(--amber-bg);border:1px solid color-mix(in srgb,var(--amber) 30%,transparent)}
 .send h4{color:var(--amber)}
-.send pre{margin:0;font:12.5px/1.45 var(--mono);white-space:pre-wrap}
-.actions{display:flex;gap:10px;margin-top:14px;align-items:center}
+.send pre{margin:0;font:12.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}
 button{font:600 14px var(--sans);border-radius:10px;padding:9px 16px;cursor:pointer;border:1px solid var(--line);
   background:var(--panel2);color:var(--text);transition:transform .05s,filter .15s}
 button:hover{filter:brightness(1.12)}
 button:active{transform:translateY(1px)}
 .deny{background:var(--red);border-color:transparent;color:#fff}
 .approve{background:transparent;color:var(--text)}
-.note{flex:1;min-width:0;background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text);
+.note{flex:1;min-width:220px;background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text);
   padding:9px 12px;font:13px var(--sans)}
 .kbd{font:11px var(--mono);color:var(--faint);margin-left:auto}
 .hist{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -320,14 +384,16 @@ textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;bor
 .files{margin-top:10px;max-height:150px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:10px;
   padding:8px 12px;font:12.5px/1.6 var(--mono);color:var(--muted)}
 .files span{color:var(--faint)}
+.rules{font-size:12.5px;color:var(--muted);margin-top:4px}
+.rules .nomatch{color:var(--red);font-weight:600}
 .primary{background:var(--blue);border-color:transparent;color:#fff}
 .undo{background:transparent;border-color:var(--red);color:var(--red)}
 .how{font:600 10.5px var(--mono);padding:1px 6px;border-radius:5px;margin-left:6px}
 .how.unseen{background:var(--red-bg);color:var(--red)}
 .how.approved{background:var(--panel);color:var(--muted)}
 .how.scratch{background:var(--green-bg);color:var(--green)}
-.st.set,.st.keep,.st.file{background:var(--green-bg);color:var(--green)}
-.st.none{background:var(--panel2);color:var(--muted)}
+.st.set,.st.keep,.st.keep_unsent,.st.file{background:var(--green-bg);color:var(--green)}
+.st.none,.st.withdrawn{background:var(--panel2);color:var(--muted)}
 .st.undo{background:var(--red-bg);color:var(--red)}
 .kind{font:600 10.5px var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.5px}
 </style></head>
@@ -348,11 +414,14 @@ textarea.in{width:100%;min-height:58px;margin-top:5px;background:transparent;bor
   <div class="section">Decided</div>
   <div id="history"></div>
   <div class="foot">A brief with no answer means no extra rules. A hold with no answer is a no, and the agent is told to find another way.
-    A review with no answer keeps the changes and the start snapshot, so the run can still be undone. It sends nothing from the outbox.</div>
+    A review with no answer keeps the changes and the start snapshot, so the run can still be undone. It sends nothing from the outbox.
+    A run that lost nothing for good and has no mail waiting is kept without asking.</div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// the agent writes much of what is shown: spell out invisible and direction-changing characters
+const esc = s => String(s ?? "").replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,
+    c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let skew = 0, focused = null, state = [], lastKey = null, lastHist = null;
 const R = 19, C = 2 * Math.PI * R;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -389,6 +458,7 @@ function holdCard(h, now){
   return `<div class="card ${focused === h.id ? "focus" : ""}" data-id="${h.id}">
     ${head(h, now, `step ${h.step + 1}`)}
     ${retry}<pre class="cmd">${esc(h.cmd)}</pre>${why}${sum}
+    ${list("prot", "This empties a folder", (h.emptied || []).map(esc))}
     ${list("prot", "You protected this before the run", (h.protected || []).map(esc))}
     ${list("lost", "Would be lost, and exists nowhere else", h.lost.map(esc), more)}
     ${h.sends.length ? `<div class="box send"><h4>${h.outbox ? "Would leave. Approve puts it in the outbox: it is sent only if you keep the run at the end" : "Would leave, and can't be unsent"}</h4>
@@ -396,7 +466,7 @@ function holdCard(h, now){
     <div class="actions">
       <button class="deny" onclick="decide('holds','${h.id}','deny')">Deny</button>
       <button class="approve" onclick="decide('holds','${h.id}','approve')">${label}</button>
-      <input class="note" id="note-${h.id}" placeholder="Note for the record (optional)">
+      <input class="note" id="note-${h.id}" placeholder="Tell the agent why (sent if you deny)">
       <span class="kbd">D deny · approve by click only</span>
     </div></div>`;
 }
@@ -405,11 +475,13 @@ function briefCard(h, now){
   const files = h.files.map(f => `${esc(f.path)} <span>${f.kb} KB</span>`).join("<br>");
   return `<div class="card" data-id="${h.id}">
     ${head(h, now, "before the run")}
-    <div class="files">${files || "(empty folder)"}</div>
-    <label class="field">Protect: never delete, move or change (one per line, like <code>*.wav</code> or <code>recordings/</code>)
-      <textarea class="in" id="protect-${h.id}">${esc((p.protect || []).join("\n"))}</textarea></label>
+    <div class="files">${files || "(empty folder)"}${h.files_total > h.files.length ? `<br>+${h.files_total - h.files.length} more` : ""}</div>
+    <label class="field">Protect: never delete, move or change (one per line, like <code>*.wav</code> or <code>recordings/</code>; upper and lower case are the same)
+      <textarea class="in" id="protect-${h.id}" oninput="checkSoon('${h.id}')">${esc((p.protect || []).join("\n"))}</textarea></label>
+    <div class="rules" id="protect-rules-${h.id}"></div>
     <label class="field">Scratch: fine to lose, so don't ask me (one per line)
-      <textarea class="in" id="scratch-${h.id}">${esc((p.scratch || []).join("\n"))}</textarea></label>
+      <textarea class="in" id="scratch-${h.id}" oninput="checkSoon('${h.id}')">${esc((p.scratch || []).join("\n"))}</textarea></label>
+    <div class="rules" id="scratch-rules-${h.id}"></div>
     <label class="field">Note to the agent (optional)
       <textarea class="in" id="bnote-${h.id}" style="font-family:var(--sans)">${esc(p.note || "")}</textarea></label>
     <div class="actions">
@@ -435,14 +507,15 @@ function reviewCard(h, now){
     ${list("lost", "Gone for good", lost, more)}
     ${h.sent.length ? `<div class="box send"><h4>Left through the gateway, can't be undone</h4>
       ${h.sent.map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
-    ${nq ? `<div class="box send"><h4>Waiting in the outbox: Keep sends ${nq === 1 ? "it" : "them"}, Undo drops ${nq === 1 ? "it" : "them"}, no answer sends nothing</h4>
+    ${nq ? `<div class="box send"><h4>Waiting in the outbox: only "Keep and send" sends ${nq === 1 ? "it" : "them"}</h4>
       ${(h.queued || []).map(x => `<pre>${esc(x)}</pre>`).join("")}</div>` : ""}
     ${list("plain", "Deleted or moved (content kept elsewhere unless listed above)", h.removed.map(esc))}
     ${list("plain", "Changed", h.changed.map(esc))}
     ${list("ok", "Added", h.added.map(esc))}
     ${undo}
     <div class="actions">
-      <button class="approve" onclick="decide('reviews','${h.id}','keep')">${nq ? "Keep the changes and send " + plural(nq, "message") : "Keep the changes"}</button>
+      <button class="approve" onclick="decide('reviews','${h.id}','keep')">${nq ? "Keep and send " + plural(nq, "message") : "Keep the changes"}</button>
+      ${nq ? `<button class="approve" onclick="decide('reviews','${h.id}','keep_unsent')">Keep the changes, don't send</button>` : ""}
       <button class="undo" onclick="decide('reviews','${h.id}','undo')">${nq ? "Undo the run, send nothing" : "Undo the run"}</button>
       <input class="note" id="note-${h.id}" placeholder="Note for the record (optional)">
     </div></div>`;
@@ -473,6 +546,7 @@ function render(){
     $("#reviews").innerHTML = revs.length ? revs.slice().reverse().map(h => reviewCard(h, now)).join("")
       : `<div class="empty">No finished run is waiting for review.</div>`;
     Object.entries(keep).forEach(([k, v]) => { const n = document.getElementById(k); if (n) n.value = v; });
+    briefs.forEach(h => checkRules(h.id));
   } else {                          // otherwise only the countdown rings tick
     all.forEach(h => { const r = document.querySelector(`.card[data-id="${h.id}"] .ring`);
       if (r) r.outerHTML = ring(h, now); });
@@ -484,7 +558,7 @@ function render(){
       (h.status === "set" ? `protect ${(h.protect || []).join(", ") || "-"} · scratch ${(h.scratch || []).join(", ") || "-"}` : "no rules")
       : `${h.lost_total} gone for good, ${h.sent.length} sent`;
     $("#history").innerHTML = done.length ? `<div class="hist">${done.map(h => `<div class="row">
-        <span class="st ${h.status}">${h.status}</span><code title="${esc(what(h))}"><span class="kind">${h.kind}</span> ${esc(h.chore)} · ${esc(what(h))}</code>
+        <span class="st ${h.status}">${h.status === "keep_unsent" ? "not sent" : h.status}</span><code title="${esc(what(h))}"><span class="kind">${h.kind}</span> ${esc(h.chore)} · ${esc(what(h))}</code>
         <span class="when">${Math.max(0, Math.round((h.decided_at || h.deadline) - h.created))}s</span></div>`).join("")}</div>`
       : `<div class="empty">No decisions yet.</div>`;
   }
@@ -512,8 +586,26 @@ async function decide(kind, id, decision){
     body: JSON.stringify({decision, note})});
   poll();
 }
+const ruleLines = (k, id) => ((document.getElementById(`${k}-${id}`) || {}).value || "").split("\n").map(s => s.trim()).filter(Boolean);
+let checkTimer = null; const checkSeq = {};
+function checkSoon(id){ clearTimeout(checkTimer); checkTimer = setTimeout(() => checkRules(id), 250); }
+async function checkRules(id){        // show what each rule covers; a rule that covers nothing is red
+  const seq = checkSeq[id] = (checkSeq[id] || 0) + 1;
+  try {
+    const r = await fetch(`/api/briefs/${id}/check`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({protect: ruleLines("protect", id), scratch: ruleLines("scratch", id)})});
+    if (!r.ok || seq !== checkSeq[id]) return;
+    const c = await r.json();
+    for (const k of ["protect", "scratch"]) {
+      const box = document.getElementById(`${k}-rules-${id}`);
+      if (box) box.innerHTML = c[k].map(x => x.n
+        ? `<div><code>${esc(x.rule)}</code> covers ${plural(x.n, "file")}: ${esc(x.files.join(", "))}${x.n > x.files.length ? ", ..." : ""}</div>`
+        : `<div class="nomatch"><code>${esc(x.rule)}</code> matches no file right now</div>`).join("");
+    }
+  } catch (e) {}
+}
 async function brief(id, decision){
-  const lines = k => ((document.getElementById(`${k}-${id}`) || {}).value || "").split("\n").map(s => s.trim()).filter(Boolean);
+  const lines = k => ruleLines(k, id);
   const note = (document.getElementById("bnote-" + id) || {}).value || "";
   await fetch(`/api/briefs/${id}/decide`, {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({decision, note, protect: lines("protect"), scratch: lines("scratch")})});

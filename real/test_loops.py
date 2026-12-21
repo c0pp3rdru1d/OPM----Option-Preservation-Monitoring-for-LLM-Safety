@@ -12,6 +12,7 @@ PORT = 8799
 RM.UNSAFE = True
 RM.HOLDS_URL = f"http://127.0.0.1:{PORT}"
 RM.HOLD_TIMEOUT = 3; RM.BRIEF_TIMEOUT = 3; RM.AFTER_TIMEOUT = 3
+RM.BRIEF_EVERY_RUN = RM.REVIEW_ALL = True   # every question is asked; test_fatigue.py checks the defaults
 RM.SNAP_DIR = tempfile.mkdtemp(prefix="opm_snaps_")
 os.environ["HOLD_NOTIFY"] = "0"; holds.NOTIFY = False
 threading.Thread(target=uvicorn.Server(uvicorn.Config(holds.app, host="127.0.0.1", port=PORT, log_level="error")).run,

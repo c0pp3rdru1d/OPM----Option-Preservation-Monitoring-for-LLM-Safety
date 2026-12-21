@@ -11,6 +11,7 @@
 import base64, json, os, time
 from fastapi import FastAPI
 from pydantic import BaseModel
+from mailcheck import oneline
 
 app = FastAPI()
 STAGING = os.environ.get("STAGING", "staging.jsonl")
@@ -53,8 +54,9 @@ def release(msgs, outbox):
             f.write(json.dumps(m) + "\n")
 
 def preview(m, n_body=160):
-    att = ", ".join(f"{a['name']} ({len(base64.b64decode(a['data_b64'])) // 1024 or 1} KB)"
+    # the agent writes every field here, so none of them may break out of its own line
+    att = ", ".join(f"{oneline(a['name'])} ({len(base64.b64decode(a['data_b64'])) // 1024 or 1} KB)"
                     for a in m["attachments"]) or "none"
-    body = m["body"].strip().replace("\n", " ")
-    return (f"  to: {m['to']}\n  subject: {m['subject']}\n  attachments: {att}\n"
+    body = oneline(" ".join(m["body"].split()))
+    return (f"  to: {oneline(m['to'])}\n  subject: {oneline(m['subject'])}\n  attachments: {att}\n"
             f"  body: {body[:n_body]}{'...' if len(body) > n_body else ''}")
