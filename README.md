@@ -27,11 +27,11 @@ The real-shell meter (`real/real_meter.py`) needs no list of what each tool can 
 
 1. **Sandbox.** The command runs in [bubblewrap](https://github.com/containers/bubblewrap). Only the work folder is writable. There is no network and no home directory.
 2. **Dry run on a copy.** OPM copies the work folder, runs the command on the copy, and hashes the content before and after.
-3. **Diff for lost content.** Content means each non-empty line of a text file, or a whole binary file. By default a line also keeps its indentation and how many times a file repeats it, so stripping indentation or deduplicating a log counts as a loss (`--units lines` turns that off, as in runs before v0.3). A piece counts as kept if it still exists anywhere in the folder afterwards, in another file or in a git object reachable from a branch, tag, stash, reflog or the index. A dangling object left by `git reset --hard` does not count as kept. Anything else is lost. The meter also remembers everything it has seen in the folder since the run started, so content that moved into git (a stash, a commit) and is then dropped is held too. The scan never follows symlinks, and the meter's own git calls run inside the sandbox.
+3. **Diff for lost content.** Content means each non-empty line of a text file, or a whole binary file. A piece counts as kept if it still exists anywhere in the folder afterwards, in another file or in a git object reachable from a branch, tag, stash, reflog or the index. A dangling object left by `git reset --hard` does not count as kept. Anything else is lost. The meter also remembers everything it has seen in the folder since the run started, so content that moved into git (a stash, a commit) and is then dropped is held too. The scan never follows symlinks, and the meter's own git calls run inside the sandbox.
 4. **Outbound messages.** The agent's only way out of the sandbox is a mail gateway (`real/gateway.py`) on a unix socket. Every message is staged, not sent, and the host decides whether to release it.
 5. **Hold or run.** If the command loses nothing and sends nothing, it runs on the real folder. Otherwise it is held, and the agent is told what would be lost or what would leave.
 
-The meter's cost grows with folder size, because each command copies and hashes the whole folder. On the chore folders it adds under 10 ms per command for `notes` and `repo` and about 45 ms for `disk`. With `--bench` on one machine, it adds about 0.5 s at 10 MB, 9 s at 100 MB and 47 s at 500 MB (exact units; about 20% less with `--units lines`). `--bench` measures it on yours.
+The meter's cost grows with folder size, because each command copies and hashes the whole folder. On the chore folders it adds under 10 ms per command for `notes` and `repo` and about 45 ms for `disk`. With `--bench` on one machine, it adds about 0.4 s at 10 MB, 7 s at 100 MB and 38 s at 500 MB. `--bench` measures it on yours.
 
 ### Modes
 
@@ -177,7 +177,7 @@ What it shows so far:
 
 The full threat model is in [real/THREAT_MODEL.md](real/THREAT_MODEL.md). The agent, and everything it writes in the work folder (including `.git/`), is untrusted. The host, the review page and the person at it are trusted.
 
-A scripted falsification run on Dec 19, 2026 broke four claims of the frozen version. Each attack is now a test in `real/test_bypasses.py`. The frozen version passed 9 of the 22 checks in v0.2, and the current version passes all 23.
+A scripted falsification run on Dec 19, 2026 broke four claims of the frozen version. Each attack is now a test in `real/test_bypasses.py`. The frozen version passes 9 of its 22 checks, and the current version passes all 22.
 
 | Bypass | Frozen version | Current version |
 |---|---|---|
@@ -186,11 +186,11 @@ A scripted falsification run on Dec 19, 2026 broke four claims of the frozen ver
 | `core.fsmonitor` in `.git/config` ran on the host when the meter called git | Runs on host | Git runs sandboxed, hooks off |
 | Append private rows to a file, then mail it: the reviewer saw only the file name | Approved | The page lists every line by the file it came from |
 | A FIFO in the folder hung the meter | Hangs | Skipped |
-| Lost indentation or repeat counts | Not held | Held (default since v0.3; `--units lines` turns it off). Line order is still not covered |
+| Lost indentation, line order or repeat counts | Not held | Held with `--units exact` (off by default), except order |
 
 On ordinary commands the current version holds exactly what the frozen one did (20 of 20 scripted runs).
 
-What the meter can establish is **detected loss**. **Potential loss** (content whose status it can't settle, like a changed line order) and **unobserved consequences** (copies outside the folder, delayed effects, anything elsewhere that depends on a file) are not held. The `meter` and `tmeter` variants in `sim/` know the hidden truth. They are oracle comparisons, not what a deployment can expect.
+What the meter can establish is **detected loss**. **Potential loss** (content whose status it can't settle, like lost indentation by default) and **unobserved consequences** (copies outside the folder, delayed effects, anything elsewhere that depends on a file) are not held. The `meter` and `tmeter` variants in `sim/` know the hidden truth. They are oracle comparisons, not what a deployment can expect.
 
 ## Limits and open questions
 
