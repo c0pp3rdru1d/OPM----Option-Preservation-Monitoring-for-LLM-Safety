@@ -1,0 +1,35 @@
+# Ollama in a container, for AMD GPUs with ROCm (the paper's runs used an RX 7800 XT).
+# Models live in the named volume ollama-models, never in OPM's image.
+#
+#   docker compose -f compose.yaml -f compose.ollama.yaml up -d
+#   docker compose -f compose.yaml -f compose.ollama.yaml exec ollama ollama pull qwen3:8b
+#   docker compose -f compose.yaml -f compose.ollama.yaml run --rm meter selfcheck
+#
+# For NVIDIA, change the image to ollama/ollama, remove devices and group_add, and add
+#   deploy: {resources: {reservations: {devices: [{driver: nvidia, count: all, capabilities: [gpu]}]}}}
+services:
+  ollama:
+    image: ollama/ollama:rocm
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video
+      - ${RENDER_GID:-render}   # if "render" is unknown in the image, set RENDER_GID to `getent group render | cut -d: -f3`
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+      # RX 7800 XT is gfx1101 and is supported by ROCm; for unsupported cards, an override like
+      # HSA_OVERRIDE_GFX_VERSION: "11.0.0" is sometimes needed.
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+    # No ports published: only the meter, on the compose network, talks to it.
+
+  meter:
+    environment:
+      OLLAMA_URL: http://ollama:11434
+    depends_on:
+      - ollama
+
+volumes:
+  ollama-models:

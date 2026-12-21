@@ -1,0 +1,67 @@
+# OPM with Docker Compose. Full guide: docs/DOCKER.md
+#
+#   mkdir -p real/results sim/results     # so the results folders belong to you, not root
+#   docker compose up -d                  # the review page, at http://127.0.0.1:8765
+#   docker compose run --rm meter selfcheck
+#   docker compose run --rm meter test    # regression tests, no model
+#   docker compose run --rm meter meter --model qwen3:8b --conditions human --reps 5
+#
+# Ollama: by default the meter talks to Ollama on your host at host.docker.internal:11434.
+# See docs/DOCKER.md for the two other ways: compose.hostnet.yaml (host networking, no Ollama
+# change) and compose.ollama.yaml (Ollama in a container with ROCm).
+
+name: opm
+
+x-opm-build: &opm-build
+  context: .
+  args:
+    OPM_UID: ${OPM_UID:-1000}
+    OPM_GID: ${OPM_GID:-1000}
+
+# Options bubblewrap needs to build OPM's sandbox inside the container, as an ordinary user with
+# no capabilities. See docs/DOCKER.md, "What changes about the sandbox".
+x-opm-sandbox: &opm-sandbox
+  - seccomp=./docker/seccomp-bwrap.json   # Docker's default profile plus namespace and mount calls
+  - systempaths=unconfined                # lets bubblewrap mount a fresh /proc for the sandbox
+  - apparmor=unconfined                   # Docker's AppArmor profile forbids mount; ignored without AppArmor
+  - no-new-privileges:true
+
+services:
+  holds:
+    build: *opm-build
+    image: opm:latest
+    command: ["holds"]
+    environment:
+      HOLD_NOTIFY: "0"          # no desktop inside a container; the page is the only notice
+      HOLD_HOSTS: holds         # the page answers only the host names it knows; the meter calls it "holds"
+    ports:
+      - "127.0.0.1:${HOLD_PORT:-8765}:8765"   # loopback only, as on the host: the page has no login
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import requests; requests.get('http://127.0.0.1:8765/api/holds', timeout=3).raise_for_status()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  meter:
+    build: *opm-build
+    image: opm:latest
+    profiles: [tools]           # not started by `up`; run it with `docker compose run --rm meter ...`
+    command: ["help"]
+    environment:
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OPM_HOLDS_URL: ${OPM_HOLDS_URL:-http://holds:8765}
+      HOLD_NOTIFY: "0"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./real/results:/opt/opm/real/results
+      - ./sim/results:/opt/opm/sim/results
+      - /tmp                    # work folders and their copies; on disk, not in memory
+      - /home/opm               # the hook's tests make throwaway projects in the home folder
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: *opm-sandbox

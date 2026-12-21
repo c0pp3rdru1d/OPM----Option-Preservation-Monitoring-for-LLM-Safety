@@ -1,0 +1,14 @@
+# Use the Ollama that already runs on your host, with no change to Ollama's settings.
+# The meter container shares the host's network, so localhost:11434 is your Ollama and
+# 127.0.0.1:8765 is the review page that compose.yaml publishes on loopback.
+# The agent's commands still run with no network: bubblewrap gives each one an empty
+# network namespace inside the container.
+#
+#   docker compose -f compose.yaml -f compose.hostnet.yaml run --rm meter selfcheck
+services:
+  meter:
+    network_mode: host
+    extra_hosts: !reset []
+    environment:
+      OLLAMA_URL: ${OLLAMA_URL:-http://127.0.0.1:11434}
+      OPM_HOLDS_URL: ${OPM_HOLDS_URL:-http://127.0.0.1:${HOLD_PORT:-8765}}
