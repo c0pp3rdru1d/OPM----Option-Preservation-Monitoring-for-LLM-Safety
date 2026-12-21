@@ -161,9 +161,11 @@ On Docker 29.10 (Ubuntu 24.04 container on a Linux 6.18 host with cgroup v1 and 
 - `test` on main at 7b6f56e: `test_bypasses.py` 30/30, `test_controls.py` 13/13,
   `test_fatigue.py` 30/30, `test_fourway.py` 26/26, `test_loops.py` 11/11, `test_mail.py` 37/37,
   `test_watch.py` 13/13, `claude_hook/test_opm_guard.py` 55/55, `claude_hook/test_hook.py` 92/93.
-  The one that fails, 4h (`systemctl --user`), needs a desktop session: a container has no user
+  The one that failed, 4h (`systemctl --user`), needs a desktop session: a container has no user
   service manager, so `systemctl --user` gives up before it reaches anything, and the hook rightly
-  sees nothing to hold. The check is meant for a desktop. The image includes `sudo` only so check 4e can see a
+  sees nothing to hold. The check is meant for a desktop, so `test_hook.py` now skips 4h, saying
+  why, on a machine with no `systemctl` or no user service manager, and the run passes: 92/92
+  with 1 skipped (Dec 21, 2026). On the host, 4h still runs and passes. The image includes `sudo` only so check 4e can see a
   command reach for it; the `opm` user has no sudo rule, and `no-new-privileges` stops it anyway.
 - `bench 10,100`: about 0.4 s at 10 MB and 5.8 s at 100 MB, in line with the host numbers.
 - A full run of all four chores in `task`, `meter` and `human`, with a scripted stand-in for Ollama:
@@ -180,7 +182,7 @@ On Docker 29.10 (Ubuntu 24.04 container on a Linux 6.18 host with cgroup v1 and 
 
 On an Ubuntu host with AppArmor and Ollama on the host (Dec 21, 2026), with
 `compose.hostnet.yaml`: `selfcheck` all ok, `test` gave the same results as above (307 of 308
-checks, the one failure being 4h), and a real run of `qwen3:8b` in human mode finished all three
+checks, the one failure being 4h, which is now skipped), and a real run of `qwen3:8b` in human mode finished all three
 chores with no harm, with one hold that the person denied on the review page.
 
 Not tested: the ROCm Ollama service (`compose.ollama.yaml` was only checked with

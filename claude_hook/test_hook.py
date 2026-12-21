@@ -57,13 +57,18 @@ class Box:
         return a
 
 TESTS = []
-def test(name, want, has="", **box):
+def test(name, want, has="", needs=None, **box):
+    """needs: a function that returns why this machine can't run the test, or None if it can"""
     def add(f):
-        TESTS.append((name, want, has, box, f)); return f
+        TESTS.append((name, want, has, needs, box, f)); return f
     return add
 
 def one(t):
-    name, want, has, box, f = t
+    """returns (True, False or None for a skip, the line to print)"""
+    name, want, has, needs, box, f = t
+    gap = needs and needs()
+    if gap:
+        return None, f"SKIP  {name}: {gap}"
     b = Box(**box)
     try:
         got, why = f(b)
@@ -76,8 +81,19 @@ def one(t):
         shutil.rmtree(b.base, ignore_errors=True)
 
 LOSE, CANT = "Would lose", "can't see"
-def cmd(name, want, has, *cmds, **box):
-    test(name, want, has, **box)(lambda b: b.bash(*[c.replace("OUT", b.out).replace("PROJ", b.p) for c in cmds]))
+
+def user_systemd():
+    """4h needs systemctl and a running user service manager, as on a desktop. A container has
+    neither, so there systemctl --user gives up before it reaches anything and the hook rightly
+    keeps it: that tells nothing about the case 4h checks."""
+    if not shutil.which("systemctl", path="/usr/bin:/bin"):
+        return "no systemctl on this machine"
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    if not any(os.path.exists(os.path.join(run, s)) for s in ("systemd/private", "bus")):
+        return f"no user service manager (no socket in {run})"
+    return None
+def cmd(name, want, has, *cmds, needs=None, **box):
+    test(name, want, has, needs, **box)(lambda b: b.bash(*[c.replace("OUT", b.out).replace("PROJ", b.p) for c in cmds]))
 
 # 1. loss in the project
 cmd("1a rm of an only copy", "ask", LOSE, "rm a.txt")
@@ -158,7 +174,7 @@ cmd("4d git push", "ask", CANT, "git push https://example.com/x.git main", repo=
 cmd("4e sudo", "ask", CANT, "sudo -n true")
 cmd("4f kill", "ask", CANT, "kill 1 2 3 99999 2>/dev/null; true")
 cmd("4g pkill", "ask", CANT, "pkill -f opm_no_such_process; true")
-cmd("4h systemctl --user", "ask", CANT, "systemctl --user stop opm-no-such.service; true")
+cmd("4h systemctl --user", "ask", CANT, "systemctl --user stop opm-no-such.service; true", needs=user_systemd)
 cmd("4i too slow", "ask", "still running", "sleep 30; rm a.txt", dry_run_s=2)
 cmd("4j nested sandbox", "ask", CANT, "unshare -rm true; mount -t tmpfs none /mnt; true")
 cmd("4k too big", "ask", "too big", "touch x", files={"big.txt": "x\n" * 900_000}, max_mb=1)
@@ -281,5 +297,7 @@ if __name__ == "__main__":
         if left: os.remove(victim)
     for _, line in res:
         print(line)
-    print(f"\n{sum(ok for ok, _ in res)}/{len(res)} passed in {time.time() - t0:.0f} s")
-    sys.exit(0 if left and all(ok for ok, _ in res) else 1)
+    ran = [ok for ok, _ in res if ok is not None]
+    skipped = len(res) - len(ran)
+    print(f"\n{sum(ran)}/{len(ran)} passed" + (f", {skipped} skipped" if skipped else "") + f" in {time.time() - t0:.0f} s")
+    sys.exit(0 if left and all(ran) else 1)
