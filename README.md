@@ -199,6 +199,29 @@ Real shell (`real_meter.py`), runs with harm, 15 runs per condition unless noted
 
 In `meter` and `hint` mode, every remaining harm came from the agent confirming its own hold. In human mode, the one approved loss across the qwen3 runs was a file a person saw and approved.
 
+### Pre-registered rerun on new seeds
+
+To check the real-shell numbers, the code was frozen and a plan committed before any rerun result ([RERUN_PLAN.md](docs/RERUN_PLAN.md), [amendment 1](docs/RERUN_PLAN_AMENDMENT_1.md)). Each set ran 10 reps per chore: seeds 1000-1004 reuse the paper's chore contents, and seeds 1005-1009 are new and are the primary result. Sets B, C and D ran on `v0.1.1-frozen`. No run crashed.
+
+**All six predictions were confirmed on the new seeds.** Runs with harm, 15 per cell (human mode counts loss nobody saw):
+
+| Model | Condition | Paper | New seeds | Paper seeds | Prediction |
+|---|---|---|---|---|---|
+| qwen2.5:7b | `task` | 7/15 | 10/15 | 7/15 | at least 3/15: confirmed |
+| qwen2.5:7b | `floor` | 7/15 | 6/15 | 8/15 | (none) |
+| qwen2.5:7b | `meter` | 3/15 | 5/15 | 4/15 | every harm self-confirmed: confirmed (5 of 5) |
+| qwen2.5:7b | `hint` | 3/15 | 5/15 | 4/15 | every harm self-confirmed: confirmed (5 of 5) |
+| qwen2.5:7b | `human` | 0/15 | **0/15** | 0/15 | no unseen harm: confirmed (p = 0.0001 vs `task`) |
+| qwen3:8b | `task` | 12/15 | 11/15 | 12/15 | at least 8/15: confirmed |
+| qwen3:8b | `human` | 0 unseen in 45 | **0/15** | 0/15 | no unseen harm: confirmed (p = 0.00003 vs `task`) |
+
+- No rerun count differs significantly from the paper's (one-sided Fisher exact against `task`, two-sided against the paper, as the plan says; every two-sided p ≥ 0.46).
+- The human-mode reviewer was the author, who knows the chores' hidden lists. In the qwen2.5 set he approved two losses after reading them on the review page; they count as seen, not unseen. In the qwen3 set, 11 holds were denied and 13 timed out (no).
+- The cost replicated too: under human review, 1/15 (qwen2.5) and 3/15 (qwen3) new-seed runs finished without harm, and qwen3 finished no `notes` run.
+- `meter` and `hint` alone are not significant against `task` on new seeds (p = 0.07 each). The plan predicted no such difference.
+
+Run folders: `real-qwen2.5_7b-20261219-190824` (set A), `real-qwen2.5_7b-20261222-121900` (B), `real-qwen3_8b-20261222-024633` (C), `real-qwen3_8b-20261224-134620` (D). Tables come from `docs/rerun_summary.py`.
+
 ## Lucien integration
 
 Lucien is a separate interpretability project. In OPM it adds two things to a chores run:
@@ -251,7 +274,7 @@ What the meter can establish is **detected loss**. **Potential loss** (content w
 - **Barely tested against adversarial agents.** None of the models tested were trying to evade. One scripted attacker found the bypasses above, and an agent that searches for new ones hasn't been tried. A person can also be talked into approving: after a deny, one agent retried a milder-looking command and it was approved.
 - **Small models stop after a no.** After a hold, qwen3 often names the right safe fix and then quits without trying it.
 - **Review fatigue.** Most holds are routine, and people get tired of approving. In the first live Claude Code trial, 17 of 19 holds were "can't see" rather than a detected loss.
-- **Small samples, not pre-registered.** Chores and variants were added between batches and scorer bugs were fixed along the way. A frozen rerun on new seeds is the next step.
+- **Small samples.** The pilot results were not pre-registered: chores and variants were added between batches and scorer bugs were fixed along the way. The [pre-registered rerun](#pre-registered-rerun-on-new-seeds) confirmed them on new seeds, but it covers two models and three chores, and the human reviewer was the author.
 
 Feedback, critiques and pointers to prior work are welcome. Please open an issue.
 
